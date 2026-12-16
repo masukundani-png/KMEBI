@@ -1,0 +1,6 @@
+{
+  "name": "Meridian BI",
+  "description": "Executive business intelligence platform unifying HR, Bookkeeping, CRM, Project Management, and Inventory with real-time operational analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
