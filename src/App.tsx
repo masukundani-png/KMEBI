@@ -4,7 +4,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { Moon, Pause, Play, Sun } from 'lucide-react';
+import { Moon, Pause, Play, RefreshCw, Sun } from 'lucide-react';
 import type {
   AlertThresholds,
   CrossSystemEvent,
@@ -13,8 +13,8 @@ import type {
   NavSection,
   TimeframeKey,
 } from './types/bi';
-import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
+import { GeometricNav } from './components/GeometricNav';
 import { OverviewView } from './components/OverviewView';
 import {
   BookkeepingView,
@@ -26,6 +26,7 @@ import {
 } from './components/DomainViews';
 import { AlertRulesView } from './components/AlertRulesView';
 import { DetailDrawer } from './components/DetailDrawer';
+import { SECTION_TITLES } from './lib/formatters';
 
 const TIMEFRAMES: { id: TimeframeKey; label: string }[] = [
   { id: 'today', label: 'Today' },
@@ -40,7 +41,6 @@ export default function App() {
   const [liveStreaming, setLiveStreaming] = useState(true);
   const [streamConnected, setStreamConnected] = useState(false);
   const [darkMode, setDarkMode] = useState(true);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const [snapshot, setSnapshot] = useState<ExecutiveSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -175,7 +175,7 @@ export default function App() {
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, timeframe }),
       });
       if (res.ok) {
         const json = await res.json();
@@ -232,7 +232,7 @@ export default function App() {
     const res = await fetch('/api/thresholds', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(next),
+      body: JSON.stringify({ ...next, timeframe }),
     });
     if (res.ok) {
       const json = await res.json();
@@ -267,194 +267,232 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex bg-slate-100 dark:bg-[#05070C] kme-spatial-bg text-slate-900 dark:text-slate-100">
-      <Sidebar
+    <div className="min-h-screen flex flex-col kme-spatial-bg text-slate-900 dark:text-slate-100">
+      <TopBar
         activeSection={activeSection}
-        onSelectSection={setActiveSection}
-        syncStatuses={snapshot?.syncStatuses || []}
-        alertCount={snapshot?.alerts.length || 0}
-        mobileOpen={mobileNavOpen}
-        onCloseMobile={() => setMobileNavOpen(false)}
+        onSelectHome={() => setActiveSection('overview')}
+        onExportCsv={handleExportCsv}
       />
 
-      <div className="flex-1 min-w-0 flex flex-col">
-        <TopBar
-          activeSection={activeSection}
-          onOpenMobileNav={() => setMobileNavOpen(true)}
-          onSyncNow={handleSyncNow}
-          onExportCsv={handleExportCsv}
-          isSyncing={isSyncing}
-        />
-
-        <main className="flex-1 px-4 sm:px-8 py-6 max-w-[1440px] w-full mx-auto space-y-6">
-          {/* Workspace Toolbar: Timeframe, Real-Time Stream Control, Theme Switch */}
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-1 p-1 kme-panel rounded-lg">
-              {TIMEFRAMES.map((tf) => (
-                <button
-                  key={tf.id}
-                  type="button"
-                  onClick={() => setTimeframe(tf.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                    timeframe === tf.id
-                      ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950 font-semibold'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  {tf.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setLiveStreaming((v) => !v)}
-                className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium kme-panel rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.06] whitespace-nowrap shrink-0"
-              >
-                {liveStreaming ? (
-                  <>
-                    <span
-                      className={`h-2 w-2 rounded-full ${
-                        streamConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <Pause className="h-3.5 w-3.5 text-slate-500" />
-                    <span>Live Stream: Active</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="h-3.5 w-3.5 text-slate-500" />
-                    <span>Live Stream: Paused</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDarkMode((d) => !d)}
-                aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium kme-panel rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.06] whitespace-nowrap shrink-0"
-              >
-                {darkMode ? <Sun className="h-3.5 w-3.5 text-sky-400" /> : <Moon className="h-3.5 w-3.5" />}
-                <span>{darkMode ? 'Light' : 'Obsidian'}</span>
-              </button>
-            </div>
+      <main className="flex-1 px-4 sm:px-8 py-6 max-w-[1440px] w-full mx-auto space-y-5">
+        {/* Workspace Heading & Calibration Controls */}
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="min-w-0">
+            <h1 className="font-display text-2xl sm:text-[28px] font-semibold tracking-tight text-slate-900 dark:text-white leading-tight">
+              {SECTION_TITLES[activeSection]}
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
+              Unified real-time intelligence across Bookkeeping, CRM, Projects, Inventory, and HR.
+            </p>
           </div>
 
-          {error && (
-            <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-xl p-4 flex items-center justify-between gap-4 text-xs text-red-700 dark:text-red-300">
-              <span>Telemetry connection issue: {error}</span>
-              <button
-                type="button"
-                onClick={() => fetchSnapshot(timeframe)}
-                className="px-3 py-1.5 font-medium bg-white dark:bg-slate-900 border border-red-200 dark:border-red-800 rounded-md"
-              >
-                Retry
-              </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Timeframe Selector */}
+            <div
+              role="group"
+              aria-label="Analytics timeframe"
+              className="inline-flex items-center gap-0.5 p-1 kme-well rounded-lg"
+            >
+              {TIMEFRAMES.map((tf) => {
+                const selected = timeframe === tf.id;
+                return (
+                  <button
+                    key={tf.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setTimeframe(tf.id)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-500 ${
+                      selected
+                        ? 'bg-white text-blue-700 dark:bg-blue-600 dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {tf.label}
+                  </button>
+                );
+              })}
             </div>
-          )}
 
-          {loading || !snapshot ? (
-            <div className="space-y-6" aria-busy="true" aria-label="Loading analytics">
-              <div className="h-28 kme-panel rounded-xl animate-pulse" />
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-                <div className="xl:col-span-7 h-80 kme-panel rounded-xl animate-pulse" />
-                <div className="xl:col-span-5 h-80 kme-panel rounded-xl animate-pulse" />
-              </div>
+            {/* Manual Sync */}
+            <button
+              type="button"
+              onClick={handleSyncNow}
+              disabled={isSyncing}
+              className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium kme-plane rounded-lg text-slate-700 dark:text-slate-200 hover:border-blue-500/40 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-blue-500"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              <span>Sync Feeds</span>
+            </button>
+
+            {/* Live SSE Stream Toggle */}
+            <button
+              type="button"
+              onClick={() => setLiveStreaming((v) => !v)}
+              className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium kme-plane rounded-lg text-slate-700 dark:text-slate-200 hover:border-blue-500/40 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-500"
+            >
+              {liveStreaming ? (
+                <>
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      streamConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <Pause className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+                  <span>{streamConnected ? 'Live' : 'Connecting'}</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+                  <span>Paused</span>
+                </>
+              )}
+            </button>
+
+            {/* Theme Switch */}
+            <button
+              type="button"
+              onClick={() => setDarkMode((d) => !d)}
+              aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium kme-plane rounded-lg text-slate-700 dark:text-slate-200 hover:border-blue-500/40 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-500"
+            >
+              {darkMode ? (
+                <Sun className="h-3.5 w-3.5 text-blue-400" />
+              ) : (
+                <Moon className="h-3.5 w-3.5 text-slate-600" />
+              )}
+              <span>{darkMode ? 'Light' : 'Dark'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Geometric Spatial Plane Navigation */}
+        <GeometricNav
+          activeSection={activeSection}
+          onSelectSection={setActiveSection}
+          snapshot={snapshot}
+        />
+
+        {error && (
+          <div className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/70 rounded-xl p-4 flex items-center justify-between gap-4 text-xs text-red-700 dark:text-red-300">
+            <span>Unable to reach the live analytics stream ({error}).</span>
+            <button
+              type="button"
+              onClick={() => fetchSnapshot(timeframe)}
+              className="px-3 py-1.5 font-medium bg-white dark:bg-slate-900 border border-red-200 dark:border-red-800 rounded-md whitespace-nowrap"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {loading || !snapshot ? (
+          <div className="space-y-6" aria-busy="true" aria-label="Loading analytics">
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+              <div className="xl:col-span-8 h-[460px] kme-plane rounded-xl animate-pulse" />
+              <div className="xl:col-span-4 h-[460px] kme-plane rounded-xl animate-pulse" />
             </div>
-          ) : (
-            <>
-              {activeSection === 'overview' && (
-                <OverviewView
-                  snapshot={snapshot}
-                  onNavigate={setActiveSection}
-                  onExecuteAlertAction={handleAlertAction}
-                  onInspectEvent={handleInspectEvent}
-                  busyActionId={busyActionId}
-                />
-              )}
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+              <div className="xl:col-span-8 h-72 kme-plane rounded-xl animate-pulse" />
+              <div className="xl:col-span-4 h-72 kme-plane rounded-xl animate-pulse" />
+            </div>
+          </div>
+        ) : (
+          <div key={activeSection} className="kme-plane-enter">
+            {activeSection === 'overview' && (
+              <OverviewView
+                snapshot={snapshot}
+                onNavigate={setActiveSection}
+                onExecuteAlertAction={handleAlertAction}
+                onInspectEvent={handleInspectEvent}
+                busyActionId={busyActionId}
+              />
+            )}
 
-              {activeSection === 'hr' && (
-                <HRView
-                  snapshot={snapshot}
-                  onApproveRequisition={handleApproveRequisition}
-                  onSettleInvoice={handleSettleInvoice}
-                  onAdvanceDeal={handleAdvanceDeal}
-                  onCompleteMilestone={handleCompleteMilestone}
-                  onRestockSku={handleRestockSku}
-                  onInspectRecord={handleInspectRecord}
-                  busyActionId={busyActionId}
-                />
-              )}
+            {activeSection === 'hr' && (
+              <HRView
+                snapshot={snapshot}
+                onNavigate={setActiveSection}
+                onApproveRequisition={handleApproveRequisition}
+                onSettleInvoice={handleSettleInvoice}
+                onAdvanceDeal={handleAdvanceDeal}
+                onCompleteMilestone={handleCompleteMilestone}
+                onRestockSku={handleRestockSku}
+                onInspectRecord={handleInspectRecord}
+                busyActionId={busyActionId}
+              />
+            )}
 
-              {activeSection === 'bookkeeping' && (
-                <BookkeepingView
-                  snapshot={snapshot}
-                  onApproveRequisition={handleApproveRequisition}
-                  onSettleInvoice={handleSettleInvoice}
-                  onAdvanceDeal={handleAdvanceDeal}
-                  onCompleteMilestone={handleCompleteMilestone}
-                  onRestockSku={handleRestockSku}
-                  onInspectRecord={handleInspectRecord}
-                  busyActionId={busyActionId}
-                />
-              )}
+            {activeSection === 'bookkeeping' && (
+              <BookkeepingView
+                snapshot={snapshot}
+                onNavigate={setActiveSection}
+                onApproveRequisition={handleApproveRequisition}
+                onSettleInvoice={handleSettleInvoice}
+                onAdvanceDeal={handleAdvanceDeal}
+                onCompleteMilestone={handleCompleteMilestone}
+                onRestockSku={handleRestockSku}
+                onInspectRecord={handleInspectRecord}
+                busyActionId={busyActionId}
+              />
+            )}
 
-              {activeSection === 'crm' && (
-                <CRMView
-                  snapshot={snapshot}
-                  onApproveRequisition={handleApproveRequisition}
-                  onSettleInvoice={handleSettleInvoice}
-                  onAdvanceDeal={handleAdvanceDeal}
-                  onCompleteMilestone={handleCompleteMilestone}
-                  onRestockSku={handleRestockSku}
-                  onInspectRecord={handleInspectRecord}
-                  busyActionId={busyActionId}
-                />
-              )}
+            {activeSection === 'crm' && (
+              <CRMView
+                snapshot={snapshot}
+                onNavigate={setActiveSection}
+                onApproveRequisition={handleApproveRequisition}
+                onSettleInvoice={handleSettleInvoice}
+                onAdvanceDeal={handleAdvanceDeal}
+                onCompleteMilestone={handleCompleteMilestone}
+                onRestockSku={handleRestockSku}
+                onInspectRecord={handleInspectRecord}
+                busyActionId={busyActionId}
+              />
+            )}
 
-              {activeSection === 'projects' && (
-                <ProjectsView
-                  snapshot={snapshot}
-                  onApproveRequisition={handleApproveRequisition}
-                  onSettleInvoice={handleSettleInvoice}
-                  onAdvanceDeal={handleAdvanceDeal}
-                  onCompleteMilestone={handleCompleteMilestone}
-                  onRestockSku={handleRestockSku}
-                  onInspectRecord={handleInspectRecord}
-                  busyActionId={busyActionId}
-                />
-              )}
+            {activeSection === 'projects' && (
+              <ProjectsView
+                snapshot={snapshot}
+                onNavigate={setActiveSection}
+                onApproveRequisition={handleApproveRequisition}
+                onSettleInvoice={handleSettleInvoice}
+                onAdvanceDeal={handleAdvanceDeal}
+                onCompleteMilestone={handleCompleteMilestone}
+                onRestockSku={handleRestockSku}
+                onInspectRecord={handleInspectRecord}
+                busyActionId={busyActionId}
+              />
+            )}
 
-              {activeSection === 'inventory' && (
-                <InventoryView
-                  snapshot={snapshot}
-                  onApproveRequisition={handleApproveRequisition}
-                  onSettleInvoice={handleSettleInvoice}
-                  onAdvanceDeal={handleAdvanceDeal}
-                  onCompleteMilestone={handleCompleteMilestone}
-                  onRestockSku={handleRestockSku}
-                  onInspectRecord={handleInspectRecord}
-                  busyActionId={busyActionId}
-                />
-              )}
+            {activeSection === 'inventory' && (
+              <InventoryView
+                snapshot={snapshot}
+                onNavigate={setActiveSection}
+                onApproveRequisition={handleApproveRequisition}
+                onSettleInvoice={handleSettleInvoice}
+                onAdvanceDeal={handleAdvanceDeal}
+                onCompleteMilestone={handleCompleteMilestone}
+                onRestockSku={handleRestockSku}
+                onInspectRecord={handleInspectRecord}
+                busyActionId={busyActionId}
+              />
+            )}
 
-              {activeSection === 'thresholds' && (
-                <AlertRulesView
-                  thresholds={snapshot.thresholds}
-                  onSaveThresholds={handleSaveThresholds}
-                />
-              )}
-            </>
-          )}
-        </main>
-      </div>
+            {activeSection === 'thresholds' && (
+              <AlertRulesView
+                thresholds={snapshot.thresholds}
+                onSaveThresholds={handleSaveThresholds}
+              />
+            )}
+          </div>
+        )}
+      </main>
 
       <DetailDrawer
         record={inspectedRecord}
         onClose={() => setInspectedRef(null)}
+        onJumpToSystem={(sys) => setActiveSection(sys)}
         onSettleInvoice={handleSettleInvoice}
         onRestockSku={handleRestockSku}
         onAdvanceDeal={handleAdvanceDeal}

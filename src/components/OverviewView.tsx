@@ -14,7 +14,9 @@ import type {
   SystemKey,
 } from '../types/bi';
 import { formatCurrency, getSeverityStyle, SYSTEM_LABELS } from '../lib/formatters';
-import { ArcGauge, MultiSeriesChart, SystemTopologyMap } from './Charts';
+import { DimensionalCard } from './DimensionalCard';
+import { SpatialMap } from './SpatialMap';
+import { ArcGauge, MultiSeriesChart, SparklineSpread } from './Charts';
 
 interface OverviewViewProps {
   snapshot: ExecutiveSnapshot;
@@ -23,6 +25,13 @@ interface OverviewViewProps {
   onInspectEvent: (event: CrossSystemEvent) => void;
   busyActionId: string | null;
 }
+
+const TIMEFRAME_LABELS: Record<ExecutiveSnapshot['timeframe'], string> = {
+  today: 'Today',
+  '7d': '7 days',
+  '30d': '30 days',
+  qtd: 'Quarter to date',
+};
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
   snapshot,
@@ -37,6 +46,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   const activeSeries = snapshot.series[snapshot.timeframe] || snapshot.series['30d'];
 
+  const sortedAlerts = useMemo(() => {
+    return [...snapshot.alerts].sort((a, b) => {
+      if (a.severity === b.severity) return 0;
+      return a.severity === 'critical' ? -1 : 1;
+    });
+  }, [snapshot.alerts]);
+
   const filteredEvents = useMemo(() => {
     const q = eventSearch.trim().toLowerCase();
     return snapshot.events.filter((evt) => {
@@ -50,250 +66,295 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     });
   }, [snapshot.events, eventFilter, eventSearch]);
 
-  const systemPulseCards: {
-    key: SystemKey;
-    title: string;
-    metric: string;
-    subline: string;
-    status: 'nominal' | 'warning' | 'critical';
-  }[] = [
-    {
-      key: 'bookkeeping',
-      title: 'Bookkeeping',
-      metric: formatCurrency(snapshot.kpis.bookkeeping.revenue, true),
-      subline: `${snapshot.kpis.bookkeeping.netMarginPct}% margin · ${snapshot.kpis.bookkeeping.runwayMonths}m runway`,
-      status: snapshot.kpis.bookkeeping.arOverdueTotal > 0 ? 'warning' : 'nominal',
-    },
-    {
-      key: 'crm',
-      title: 'CRM Pipeline',
-      metric: formatCurrency(snapshot.kpis.crm.pipelineTotal, true),
-      subline: `${formatCurrency(snapshot.kpis.crm.weightedForecast, true)} weighted · ${snapshot.kpis.crm.activeDeals} active`,
-      status: 'nominal',
-    },
-    {
-      key: 'projects',
-      title: 'Project Delivery',
-      metric: `${snapshot.kpis.projects.onTimeRatePct}%`,
-      subline: `${snapshot.kpis.projects.activeCount} active · ${snapshot.kpis.projects.atRiskCount} review`,
-      status: snapshot.kpis.projects.atRiskCount > 1 ? 'warning' : 'nominal',
-    },
-    {
-      key: 'inventory',
-      title: 'Inventory',
-      metric: `${snapshot.kpis.inventory.fillRatePct}%`,
-      subline: `${formatCurrency(snapshot.kpis.inventory.totalValuation, true)} value · ${snapshot.kpis.inventory.lowStockCount + snapshot.kpis.inventory.stockoutCount} risk SKUs`,
-      status:
-        snapshot.kpis.inventory.fillRatePct < snapshot.thresholds.minInventoryFillRatePct
-          ? 'critical'
-          : 'nominal',
-    },
-    {
-      key: 'hr',
-      title: 'Human Resources',
-      metric: String(snapshot.kpis.hr.totalHeadcount),
-      subline: `${snapshot.kpis.hr.utilizationPct}% utilized · ${snapshot.kpis.hr.openRequisitions} open reqs`,
-      status: snapshot.kpis.hr.openRequisitions >= 4 ? 'warning' : 'nominal',
-    },
-  ];
+  const overdueCount = snapshot.bookkeeping.entries.filter((e) => e.status === 'Overdue').length;
+  const revSharePct = Math.min(
+    100,
+    Math.round(
+      (snapshot.kpis.bookkeeping.revenue /
+        Math.max(1, snapshot.kpis.bookkeeping.revenue + snapshot.kpis.bookkeeping.expenses)) *
+        100
+    )
+  );
 
   return (
     <div className="space-y-6">
-      {/* 5-System Unified Command Strip */}
-      <section
-        aria-label="Connected systems summary"
-        className="kme-panel rounded-xl overflow-hidden"
-      >
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80 dark:divide-white/[0.07]">
-          {systemPulseCards.map((card) => {
-            const sev = getSeverityStyle(card.status);
-            return (
-              <button
-                key={card.key}
-                type="button"
-                onClick={() => onNavigate(card.key)}
-                className="group text-left p-5 hover:bg-sky-50/50 dark:hover:bg-sky-500/[0.06] transition-colors focus-visible:outline-2 focus-visible:outline-sky-500"
-              >
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    {card.title}
-                  </span>
-                  <ArrowUpRight className="h-3.5 w-3.5 text-sky-500 opacity-0 group-hover:opacity-100 transition-opacity" />
-                </div>
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-white tracking-tight">
-                    {card.metric}
-                  </span>
-                  <span className={`text-xs font-medium ${sev.textClass}`}>{sev.label}</span>
-                </div>
-                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
-                  {card.subline}
-                </p>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Primary Analytical Row: Revenue Trajectory + Interactive 5-System Topology */}
+      {/* =====================================================================
+          TIER 1 — SPATIAL DIMENSION STAGE (Focal Anchor + Cash Depth Stack)
+         ===================================================================== */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
-        {/* Dominant Focal Anchor */}
-        <section className="xl:col-span-7 kme-panel rounded-xl p-6 relative flex flex-col justify-between">
-          {/* Subtle architectural corner reticles */}
-          <span className="pointer-events-none absolute top-2.5 left-2.5 h-2.5 w-2.5 border-t border-l border-slate-300 dark:border-sky-400/35" aria-hidden="true" />
-          <span className="pointer-events-none absolute top-2.5 right-2.5 h-2.5 w-2.5 border-t border-r border-slate-300 dark:border-sky-400/35" aria-hidden="true" />
-          <span className="pointer-events-none absolute bottom-2.5 left-2.5 h-2.5 w-2.5 border-b border-l border-slate-300 dark:border-sky-400/35" aria-hidden="true" />
-          <span className="pointer-events-none absolute bottom-2.5 right-2.5 h-2.5 w-2.5 border-b border-r border-slate-300 dark:border-sky-400/35" aria-hidden="true" />
+        <DimensionalCard
+          reticles
+          className="xl:col-span-8 p-5 sm:p-6"
+          ariaLabel="Enterprise spatial architecture"
+        >
+          <SpatialMap snapshot={snapshot} onSelectSystem={onNavigate} />
+        </DimensionalCard>
 
-          <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
+        <DimensionalCard
+          interactive
+          className="xl:col-span-4 p-5 sm:p-6 justify-between"
+          ariaLabel="Financial and operational core summary"
+        >
+          <div className="space-y-5">
+            {/* Primary focal cash readout */}
             <div>
-              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                Revenue, Operating Burn &amp; Sales Pipeline
+              <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span>Operating Cash Core</span>
+                <span className="font-mono tabular-nums">
+                  {TIMEFRAME_LABELS[snapshot.timeframe]}
+                </span>
+              </div>
+              <div className="font-mono tabular-nums text-3xl sm:text-[34px] font-semibold tracking-tight text-slate-900 dark:text-white mt-1.5">
+                {formatCurrency(snapshot.kpis.bookkeeping.cashBalance)}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 dark:text-slate-400 mt-1.5 font-mono tabular-nums">
+                <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                  {snapshot.kpis.bookkeeping.netMarginPct}% net margin
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>{snapshot.kpis.bookkeeping.runwayMonths} mo runway</span>
+              </div>
+            </div>
+
+            {/* Compact sparkline spread */}
+            <div className="kme-well rounded-lg px-3.5 py-2.5">
+              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                <span>Inflow vs. burn contour</span>
+                <span className="font-mono tabular-nums text-blue-600 dark:text-blue-400">
+                  {snapshot.kpis.bookkeeping.deltaLabel}
+                </span>
+              </div>
+              <SparklineSpread data={activeSeries} />
+            </div>
+
+            {/* Proximity-to-cash spatial strata list */}
+            <div className="divide-y divide-slate-200/80 dark:divide-slate-800/90">
+              <button
+                type="button"
+                onClick={() => onNavigate('bookkeeping')}
+                className="group w-full text-left py-3 first:pt-0 hover:text-blue-600 dark:hover:text-blue-300 transition-colors"
+              >
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-xs text-slate-600 dark:text-slate-300">
+                    Gross Revenue / Expenses
+                  </span>
+                  <ArrowUpRight className="h-3.5 w-3.5 text-slate-400 group-hover:text-blue-500 transition-colors shrink-0" />
+                </div>
+                <div className="flex items-baseline justify-between gap-2 mt-1 font-mono tabular-nums">
+                  <span className="text-sm font-semibold text-slate-900 dark:text-white">
+                    {formatCurrency(snapshot.kpis.bookkeeping.revenue)}
+                  </span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    vs {formatCurrency(snapshot.kpis.bookkeeping.expenses, true)}
+                  </span>
+                </div>
+                <div className="mt-2 h-1 w-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full bg-blue-600 dark:bg-blue-500 transition-all duration-200"
+                    style={{ width: `${revSharePct}%` }}
+                  />
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('crm')}
+                className="group w-full text-left py-3 transition-colors"
+              >
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-xs text-slate-600 dark:text-slate-300">
+                    Weighted CRM Forecast
+                  </span>
+                  <ArrowUpRight className="h-3.5 w-3.5 text-slate-400 group-hover:text-blue-500 transition-colors shrink-0" />
+                </div>
+                <div className="flex items-baseline justify-between gap-2 mt-1 font-mono tabular-nums">
+                  <span className="text-sm font-semibold text-slate-900 dark:text-white">
+                    {formatCurrency(snapshot.kpis.crm.weightedForecast)}
+                  </span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    {snapshot.kpis.crm.winRatePct}% win rate
+                  </span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('bookkeeping')}
+                className="group w-full text-left py-3 transition-colors"
+              >
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-xs text-slate-600 dark:text-slate-300">
+                    Overdue Receivables
+                  </span>
+                  <ArrowUpRight className="h-3.5 w-3.5 text-slate-400 group-hover:text-blue-500 transition-colors shrink-0" />
+                </div>
+                <div className="flex items-baseline justify-between gap-2 mt-1 font-mono tabular-nums">
+                  <span
+                    className={`text-sm font-semibold ${
+                      snapshot.kpis.bookkeeping.arOverdueTotal > 0
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    {formatCurrency(snapshot.kpis.bookkeeping.arOverdueTotal)}
+                  </span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    {overdueCount} {overdueCount === 1 ? 'invoice' : 'invoices'}
+                  </span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('hr')}
+                className="group w-full text-left py-3 last:pb-0 transition-colors"
+              >
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-xs text-slate-600 dark:text-slate-300">
+                    Monthly Payroll Run-Rate
+                  </span>
+                  <ArrowUpRight className="h-3.5 w-3.5 text-slate-400 group-hover:text-blue-500 transition-colors shrink-0" />
+                </div>
+                <div className="flex items-baseline justify-between gap-2 mt-1 font-mono tabular-nums">
+                  <span className="text-sm font-semibold text-slate-900 dark:text-white">
+                    {formatCurrency(snapshot.kpis.hr.monthlyPayroll)}
+                  </span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    {snapshot.kpis.hr.totalHeadcount} staff
+                  </span>
+                </div>
+              </button>
+            </div>
+          </div>
+        </DimensionalCard>
+      </div>
+
+      {/* =====================================================================
+          TIER 2 — TRAJECTORY & 2x2 PRECISION RATIO MATRIX
+         ===================================================================== */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
+        <DimensionalCard className="xl:col-span-8 p-5 sm:p-6 justify-between">
+          <div className="flex flex-wrap items-start justify-between gap-4 mb-4">
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white tracking-tight">
+                Revenue, Operating Burn &amp; Pipeline Trajectory
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Consolidated Bookkeeping ledger vs. CRM weighted pipeline trajectory
+                Bookkeeping ledger settlements plotted against scaled CRM pipeline velocity
               </p>
             </div>
-            <div className="flex items-center gap-4 text-xs">
+            <div className="flex flex-wrap items-center gap-4 text-xs">
               <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-                <span className="h-2 w-2 rounded-xs bg-sky-400" aria-hidden="true" />
+                <span className="h-2 w-2 bg-blue-500" aria-hidden="true" />
                 Revenue
               </span>
               <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-                <span className="h-2 w-2 rounded-xs bg-slate-500" aria-hidden="true" />
+                <span className="h-2 w-2 bg-slate-500" aria-hidden="true" />
                 Expenses
               </span>
               <button
                 type="button"
                 onClick={() => setShowPipelineSeries((v) => !v)}
-                className={`inline-flex items-center gap-1.5 transition-opacity whitespace-nowrap shrink-0 ${
+                aria-pressed={showPipelineSeries}
+                className={`inline-flex items-center gap-1.5 transition-opacity whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-500 rounded ${
                   showPipelineSeries
                     ? 'text-slate-700 dark:text-slate-300'
                     : 'text-slate-400 dark:text-slate-500 line-through'
                 }`}
               >
-                <span className="h-2 w-2 rounded-xs bg-emerald-500" aria-hidden="true" />
+                <span className="h-2 w-2 bg-emerald-500" aria-hidden="true" />
                 CRM Pipeline
               </button>
             </div>
           </div>
 
           <MultiSeriesChart data={activeSeries} showPipeline={showPipelineSeries} />
+        </DimensionalCard>
 
-          <div className="mt-5 pt-4 border-t border-slate-200/70 dark:border-white/[0.07] grid grid-cols-3 gap-4 text-xs">
-            <div>
-              <span className="text-slate-500 dark:text-slate-400">Cash On Hand</span>
-              <div className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-white mt-0.5">
-                {formatCurrency(snapshot.kpis.bookkeeping.cashBalance)}
-              </div>
-            </div>
-            <div>
-              <span className="text-slate-500 dark:text-slate-400">Overdue AR</span>
-              <div className="font-mono tabular-nums text-sm font-semibold text-amber-600 dark:text-amber-400 mt-0.5">
-                {formatCurrency(snapshot.kpis.bookkeeping.arOverdueTotal)}
-              </div>
-            </div>
-            <div>
-              <span className="text-slate-500 dark:text-slate-400">Monthly Payroll</span>
-              <div className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-white mt-0.5">
-                {formatCurrency(snapshot.kpis.hr.monthlyPayroll)}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Cross-System Operational Topology */}
-        <section className="xl:col-span-5 kme-panel rounded-xl p-6 flex flex-col justify-between">
-          <div>
-            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-              Cross-System Data Topology
+        <DimensionalCard
+          className="xl:col-span-4 overflow-hidden"
+          ariaLabel="Operational efficiency ratios"
+        >
+          <div className="px-5 pt-5 pb-3 border-b border-slate-200/80 dark:border-slate-800/90">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white tracking-tight">
+              Efficiency Ratios
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Live operational linkages across all five modules — click a node to drill in
+              Live calibrated performance indices
             </p>
           </div>
-          <div className="my-2">
-            <SystemTopologyMap snapshot={snapshot} onSelectSystem={onNavigate} />
+          <div className="grid grid-cols-2 flex-1 divide-x divide-y divide-slate-200/80 dark:divide-slate-800/90">
+            <ArcGauge
+              label="Net Margin"
+              valuePct={snapshot.kpis.bookkeeping.netMarginPct}
+              detail={`${formatCurrency(snapshot.kpis.bookkeeping.revenue - snapshot.kpis.bookkeeping.expenses, true)} net`}
+              tone="blue"
+            />
+            <ArcGauge
+              label="Team Utilization"
+              valuePct={snapshot.kpis.hr.utilizationPct}
+              detail={`${snapshot.kpis.hr.openRequisitions} open reqs`}
+              tone="emerald"
+            />
+            <ArcGauge
+              label="On-Time Delivery"
+              valuePct={snapshot.kpis.projects.onTimeRatePct}
+              detail={`${snapshot.kpis.projects.atRiskCount} need review`}
+              tone={snapshot.kpis.projects.atRiskCount > 1 ? 'amber' : 'blue'}
+            />
+            <ArcGauge
+              label="Stock Fill Rate"
+              valuePct={snapshot.kpis.inventory.fillRatePct}
+              detail={`Target ${snapshot.thresholds.minInventoryFillRatePct}%`}
+              tone={
+                snapshot.kpis.inventory.fillRatePct < snapshot.thresholds.minInventoryFillRatePct
+                  ? 'red'
+                  : 'emerald'
+              }
+            />
           </div>
-          <div className="pt-3 border-t border-slate-200/70 dark:border-white/[0.07] flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            <span>Stream Cycles: {snapshot.liveTickCount}</span>
-            <span>Active Modules: 5 / 5</span>
-          </div>
-        </section>
+        </DimensionalCard>
       </div>
 
-      {/* Radial Efficiency Telemetry Strip */}
-      <section
-        aria-label="Operational efficiency ratios"
-        className="kme-panel rounded-xl p-5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-6"
-      >
-        <ArcGauge
-          label="Net Operating Margin"
-          valuePct={snapshot.kpis.bookkeeping.netMarginPct}
-          detail={`${formatCurrency(snapshot.kpis.bookkeeping.expenses, true)} expenses`}
-          tone="sky"
-        />
-        <ArcGauge
-          label="Workforce Utilization"
-          valuePct={snapshot.kpis.hr.utilizationPct}
-          detail={`${snapshot.kpis.hr.totalHeadcount} active staff`}
-          tone="emerald"
-        />
-        <ArcGauge
-          label="On-Time Delivery"
-          valuePct={snapshot.kpis.projects.onTimeRatePct}
-          detail={`${snapshot.kpis.projects.activeCount} active projects`}
-          tone={snapshot.kpis.projects.atRiskCount > 1 ? 'amber' : 'sky'}
-        />
-        <ArcGauge
-          label="Inventory Fill Rate"
-          valuePct={snapshot.kpis.inventory.fillRatePct}
-          detail={`Floor: ${snapshot.thresholds.minInventoryFillRatePct}% target`}
-          tone={
-            snapshot.kpis.inventory.fillRatePct < snapshot.thresholds.minInventoryFillRatePct
-              ? 'red'
-              : 'emerald'
-          }
-        />
-      </section>
-
-      {/* Bottom Row: Executive Attention Queue + Real-Time Cross-System Feed */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-        <section className="xl:col-span-5 kme-panel rounded-xl p-6 flex flex-col">
-          <div className="flex items-center justify-between gap-3 mb-4">
+      {/* =====================================================================
+          TIER 3 — ATTENTION QUEUE & REAL-TIME CROSS-SYSTEM STREAM
+         ===================================================================== */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
+        <DimensionalCard className="xl:col-span-5 p-5 sm:p-6">
+          <div className="flex items-start justify-between gap-3 mb-4">
             <div>
-              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white tracking-tight">
                 Actionable Executive Alerts
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Cross-system threshold breaches requiring sign-off
+                Ordered by severity · resolve directly across modules
               </p>
             </div>
-            <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
-              {snapshot.alerts.length} open
+            <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+              {sortedAlerts.length} open
             </span>
           </div>
 
-          {snapshot.alerts.length === 0 ? (
+          {sortedAlerts.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center py-10">
               <CheckCircle2 className="h-8 w-8 text-emerald-500 mb-2" />
               <p className="text-sm font-medium text-slate-900 dark:text-white">
-                All connected systems within thresholds
+                All planes operating within thresholds
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs">
-                No overdue invoices, stockout risks, or budget overruns detected.
+                No overdue receivables, stockout risks, or budget overruns detected.
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06] overflow-y-auto max-h-[340px] pr-1">
-              {snapshot.alerts.map((alert) => {
+            <div className="divide-y divide-slate-200/80 dark:divide-slate-800/90 overflow-y-auto max-h-[348px] pr-1">
+              {sortedAlerts.map((alert) => {
                 const isCritical = alert.severity === 'critical';
                 const isBusy = busyActionId === alert.id;
                 return (
                   <div key={alert.id} className="py-3.5 first:pt-0 last:pb-0">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mb-1">
+                        <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 mb-1">
                           {isCritical ? (
                             <XCircle className="h-3.5 w-3.5 text-red-500 shrink-0" />
                           ) : (
@@ -328,7 +389,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                           type="button"
                           onClick={() => onExecuteAlertAction(alert)}
                           disabled={isBusy}
-                          className="px-3 py-1.5 text-xs font-medium text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-500/15 border border-sky-200/70 dark:border-sky-400/25 hover:bg-sky-100 dark:hover:bg-sky-500/25 rounded-md transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-sky-500"
+                          className="px-3 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-200 bg-blue-50 dark:bg-blue-600/20 border border-blue-200 dark:border-blue-400/30 hover:bg-blue-100 dark:hover:bg-blue-600/30 rounded-md transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-blue-500"
                         >
                           {isBusy ? 'Applying...' : alert.actionLabel}
                         </button>
@@ -339,20 +400,19 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               })}
             </div>
           )}
-        </section>
+        </DimensionalCard>
 
-        {/* Live Cross-System Event Feed */}
-        <section className="xl:col-span-7 kme-panel rounded-xl p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <DimensionalCard className="xl:col-span-7 p-5 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
             <div>
-              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white tracking-tight">
                 Real-Time Cross-System Feed
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Live operational telemetry streamed across all five modules
+                Live operational events · select a row to inspect cross-system impact
               </p>
             </div>
-            <div className="relative w-full sm:w-52">
+            <div className="relative w-full sm:w-56">
               <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="search"
@@ -360,22 +420,22 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 onChange={(e) => setEventSearch(e.target.value)}
                 placeholder="Filter events..."
                 aria-label="Filter live events"
-                className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-100/70 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.1] rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-sky-500"
+                className="w-full pl-8 pr-3 py-1.5 text-xs kme-well rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
               />
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/[0.06] rounded-lg mb-4 w-fit">
-            {(['all', 'hr', 'bookkeeping', 'crm', 'projects', 'inventory'] as const).map(
+          <div className="flex flex-wrap items-center gap-0.5 p-1 kme-well rounded-lg mb-4 w-fit">
+            {(['all', 'bookkeeping', 'crm', 'projects', 'inventory', 'hr'] as const).map(
               (sys) => (
                 <button
                   key={sys}
                   type="button"
                   onClick={() => setEventFilter(sys)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-500 ${
                     eventFilter === sys
-                      ? 'bg-white dark:bg-sky-500/20 text-slate-900 dark:text-sky-200 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      ? 'bg-white text-blue-700 dark:bg-blue-600/25 dark:text-blue-200 border border-blue-500/25 shadow-xs'
+                      : 'border border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
                   {sys === 'all' ? 'All Systems' : SYSTEM_LABELS[sys]}
@@ -393,24 +453,24 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   setEventFilter('all');
                   setEventSearch('');
                 }}
-                className="text-sky-600 dark:text-sky-400 underline ml-1"
+                className="text-blue-600 dark:text-blue-400 underline ml-1"
               >
                 Reset filters
               </button>
             </div>
           ) : (
-            <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06] max-h-72 overflow-y-auto pr-1">
-              {filteredEvents.slice(0, 10).map((evt) => {
+            <div className="divide-y divide-slate-200/80 dark:divide-slate-800/90 max-h-[292px] overflow-y-auto pr-1">
+              {filteredEvents.slice(0, 12).map((evt) => {
                 const sev = getSeverityStyle(evt.severity);
                 return (
                   <button
                     key={evt.id}
                     type="button"
                     onClick={() => onInspectEvent(evt)}
-                    className="w-full text-left py-2.5 px-2 -mx-2 rounded-lg hover:bg-slate-100/70 dark:hover:bg-white/[0.04] transition-colors flex items-start justify-between gap-4"
+                    className="w-full text-left py-2.5 px-2.5 -mx-2.5 rounded-lg hover:bg-slate-200/45 dark:hover:bg-blue-500/[0.06] transition-colors flex items-start justify-between gap-4 focus-visible:outline-2 focus-visible:outline-blue-500"
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
                         <span className="font-mono tabular-nums">{evt.timestamp}</span>
                         <span aria-hidden="true">·</span>
                         <span className="font-medium text-slate-700 dark:text-slate-300">
@@ -427,7 +487,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                       </p>
                     </div>
                     {evt.impactValue && (
-                      <span className="font-mono tabular-nums text-xs font-medium text-slate-800 dark:text-sky-300 shrink-0 pt-1">
+                      <span className="font-mono tabular-nums text-xs font-medium text-blue-700 dark:text-blue-300 shrink-0 pt-1">
                         {evt.impactValue}
                       </span>
                     )}
@@ -436,7 +496,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               })}
             </div>
           )}
-        </section>
+        </DimensionalCard>
       </div>
     </div>
   );

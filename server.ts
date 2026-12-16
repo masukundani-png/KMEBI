@@ -79,13 +79,18 @@ async function startServer() {
     res.json(biStore.getSnapshot(timeframe));
   });
 
+  const parseTimeframe = (val: unknown): TimeframeKey => {
+    const s = String(val || '30d');
+    return (['today', '7d', '30d', 'qtd'].includes(s) ? s : '30d') as TimeframeKey;
+  };
+
   // Cross-system action endpoints
   app.post('/api/actions/settle-invoice', (req: Request, res: Response) => {
     const id = String(req.body?.id || '');
     const ok = biStore.settleInvoice(id);
     if (!ok) return res.status(404).json({ error: 'Invoice not found or already settled' });
     broadcastSnapshot();
-    return res.json({ ok: true, snapshot: biStore.getSnapshot('30d') });
+    return res.json({ ok: true, snapshot: biStore.getSnapshot(parseTimeframe(req.body?.timeframe)) });
   });
 
   app.post('/api/actions/restock-sku', (req: Request, res: Response) => {
@@ -94,7 +99,7 @@ async function startServer() {
     const ok = biStore.restockSku(id, Number.isFinite(qty) && qty > 0 ? qty : 60);
     if (!ok) return res.status(404).json({ error: 'SKU not found' });
     broadcastSnapshot();
-    return res.json({ ok: true, snapshot: biStore.getSnapshot('30d') });
+    return res.json({ ok: true, snapshot: biStore.getSnapshot(parseTimeframe(req.body?.timeframe)) });
   });
 
   app.post('/api/actions/advance-deal', (req: Request, res: Response) => {
@@ -102,7 +107,7 @@ async function startServer() {
     const ok = biStore.advanceDeal(id);
     if (!ok) return res.status(404).json({ error: 'Deal not found or already closed won' });
     broadcastSnapshot();
-    return res.json({ ok: true, snapshot: biStore.getSnapshot('30d') });
+    return res.json({ ok: true, snapshot: biStore.getSnapshot(parseTimeframe(req.body?.timeframe)) });
   });
 
   app.post('/api/actions/complete-milestone', (req: Request, res: Response) => {
@@ -110,7 +115,7 @@ async function startServer() {
     const ok = biStore.completeMilestone(id);
     if (!ok) return res.status(404).json({ error: 'Project not found' });
     broadcastSnapshot();
-    return res.json({ ok: true, snapshot: biStore.getSnapshot('30d') });
+    return res.json({ ok: true, snapshot: biStore.getSnapshot(parseTimeframe(req.body?.timeframe)) });
   });
 
   app.post('/api/actions/approve-requisition', (req: Request, res: Response) => {
@@ -118,7 +123,7 @@ async function startServer() {
     const ok = biStore.approveRequisition(id);
     if (!ok) return res.status(404).json({ error: 'Requisition not found or already approved' });
     broadcastSnapshot();
-    return res.json({ ok: true, snapshot: biStore.getSnapshot('30d') });
+    return res.json({ ok: true, snapshot: biStore.getSnapshot(parseTimeframe(req.body?.timeframe)) });
   });
 
   app.post('/api/thresholds', (req: Request, res: Response) => {
@@ -131,7 +136,10 @@ async function startServer() {
       maxAttritionPct: Number(body.maxAttritionPct) || 8.5,
     });
     broadcastSnapshot();
-    return res.json({ thresholds: updated, snapshot: biStore.getSnapshot('30d') });
+    return res.json({
+      thresholds: updated,
+      snapshot: biStore.getSnapshot(parseTimeframe(body.timeframe)),
+    });
   });
 
   app.get('/api/export', (req: Request, res: Response) => {

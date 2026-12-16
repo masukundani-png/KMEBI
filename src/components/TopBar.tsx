@@ -1,67 +1,89 @@
-import React from 'react';
-import { Download, Menu, RefreshCw } from 'lucide-react';
+import React, { useState } from 'react';
+import { Download } from 'lucide-react';
 import type { NavSection } from '../types/bi';
 import { SECTION_TITLES } from '../lib/formatters';
+import { GeometryGlyph } from './GeometryIcons';
 
 interface TopBarProps {
   activeSection: NavSection;
-  onOpenMobileNav: () => void;
-  onSyncNow: () => void;
+  onSelectHome: () => void;
   onExportCsv: () => void;
-  isSyncing: boolean;
 }
 
+/**
+ * Minimalist single-row floating architectural header (3-zone contract):
+ * [Brand wordmark] — [Contextual plane path] — [Single primary action]
+ */
 export const TopBar: React.FC<TopBarProps> = ({
   activeSection,
-  onOpenMobileNav,
-  onSyncNow,
+  onSelectHome,
   onExportCsv,
-  isSyncing,
 }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
   return (
-    <header className="h-16 bg-white/85 dark:bg-[#080B14]/80 backdrop-blur-xl border-b border-slate-200/80 dark:border-white/[0.08] px-4 sm:px-8 flex items-center justify-between gap-8 sticky top-0 z-30">
-      {/* Zone 1: Contextual Breadcrumb */}
-      <div className="flex items-center gap-3 min-w-0">
+    <header className="h-16 sticky top-0 z-40 bg-[#EEF2F6]/86 dark:bg-[#03060B]/84 backdrop-blur-xl border-b border-slate-300/60 dark:border-slate-800/90">
+      <div className="h-full max-w-[1440px] mx-auto px-4 sm:px-8 flex items-center justify-between gap-8">
+        {/* Zone 1: Brand wordmark + geometric emblem (single line, no subtitle/badge) */}
         <button
           type="button"
-          onClick={onOpenMobileNav}
-          aria-label="Open navigation menu"
-          className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white rounded-md"
+          onClick={onSelectHome}
+          className="inline-flex items-center gap-2.5 text-slate-900 dark:text-white whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-500 focus-visible:outline-offset-4 rounded"
         >
-          <Menu className="h-5 w-5" />
+          <GeometryGlyph section="brand" className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+          <span className="font-display text-lg font-bold tracking-tight">KME BI</span>
         </button>
-        <div className="flex items-center gap-2 text-sm min-w-0">
-          <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-            KME BI
-          </span>
-          <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
+
+        {/* Zone 2: Quiet single-line spatial coordinate breadcrumb */}
+        <nav
+          aria-label="Current plane"
+          className="hidden md:flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400 min-w-0"
+        >
+          <button
+            type="button"
+            onClick={onSelectHome}
+            className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            Workspace
+          </button>
+          <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
             /
           </span>
-          <h1 className="font-display font-semibold text-slate-900 dark:text-white truncate tracking-tight">
+          <span className="font-display font-medium text-sm text-slate-900 dark:text-slate-100 whitespace-nowrap truncate">
             {SECTION_TITLES[activeSection]}
-          </h1>
-        </div>
-      </div>
+          </span>
+        </nav>
 
-      {/* Primary Actions */}
-      <div className="flex items-center gap-3 shrink-0">
-        <button
-          type="button"
-          onClick={onSyncNow}
-          disabled={isSyncing}
-          className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white/80 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.1] rounded-lg hover:bg-slate-50 dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-sky-500"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-          <span>Sync Feeds</span>
-        </button>
-        <button
-          type="button"
-          onClick={onExportCsv}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-500"
-        >
-          <Download className="h-3.5 w-3.5" />
-          <span>Export CSV</span>
-        </button>
+        {/* Zone 3: Primary action + clean stakeholder identity mark */}
+        <div className="flex items-center gap-4 shrink-0">
+          <div className="hidden sm:flex items-center gap-2.5">
+            {!imgFailed ? (
+              <img
+                src="/src/assets/images/avatar_stakeholder_1797424973670.jpg"
+                alt="Claire Bennett"
+                referrerPolicy="no-referrer"
+                onError={() => setImgFailed(true)}
+                className="h-8 w-8 rounded-lg object-cover border border-slate-300/80 dark:border-slate-700 shrink-0"
+              />
+            ) : (
+              <div className="h-8 w-8 rounded-lg bg-slate-200 dark:bg-slate-800 flex items-center justify-center text-xs font-semibold text-slate-700 dark:text-slate-200 shrink-0">
+                CB
+              </div>
+            )}
+            <span className="hidden lg:inline text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
+              Claire Bennett
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onExportCsv}
+            className="kme-facet inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-400 focus-visible:outline-offset-2"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export CSV</span>
+          </button>
+        </div>
       </div>
     </header>
   );

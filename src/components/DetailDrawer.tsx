@@ -1,11 +1,14 @@
-import React from 'react';
-import { X } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { ArrowUpRight, X } from 'lucide-react';
 import type { InspectableRecord } from './DomainViews';
+import type { SystemKey } from '../types/bi';
 import { formatCurrency, SYSTEM_LABELS } from '../lib/formatters';
+import { GeometryGlyph } from './GeometryIcons';
 
 interface DetailDrawerProps {
   record: InspectableRecord | null;
   onClose: () => void;
+  onJumpToSystem: (system: SystemKey) => void;
   onSettleInvoice: (id: string) => Promise<void>;
   onRestockSku: (id: string) => Promise<void>;
   onAdvanceDeal: (id: string) => Promise<void>;
@@ -17,6 +20,7 @@ interface DetailDrawerProps {
 export const DetailDrawer: React.FC<DetailDrawerProps> = ({
   record,
   onClose,
+  onJumpToSystem,
   onSettleInvoice,
   onRestockSku,
   onAdvanceDeal,
@@ -24,8 +28,18 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
   onApproveRequisition,
   busyActionId,
 }) => {
+  useEffect(() => {
+    if (!record) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [record, onClose]);
+
   if (!record) return null;
 
+  let system: SystemKey = 'bookkeeping';
   let title = '';
   let subtitle = '';
   let rows: { label: string; value: string }[] = [];
@@ -34,6 +48,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
 
   if (record.kind === 'ledger') {
     const e = record.data;
+    system = 'bookkeeping';
     title = `${e.id} · ${e.counterparty}`;
     subtitle = `Bookkeeping · ${e.category}`;
     rows = [
@@ -52,7 +67,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
           type="button"
           disabled={busyActionId === e.id}
           onClick={() => onSettleInvoice(e.id)}
-          className="w-full py-2.5 px-4 text-xs font-medium text-white bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 rounded-lg"
+          className="kme-facet w-full py-2.5 px-4 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 dark:hover:bg-blue-500 transition-colors disabled:opacity-50"
         >
           {busyActionId === e.id ? 'Settling...' : 'Mark Entry Settled'}
         </button>
@@ -60,6 +75,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
     }
   } else if (record.kind === 'deal') {
     const d = record.data;
+    system = 'crm';
     title = `${d.account} — ${d.dealName}`;
     subtitle = `CRM Pipeline · ${d.id}`;
     rows = [
@@ -79,7 +95,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
           type="button"
           disabled={busyActionId === d.id}
           onClick={() => onAdvanceDeal(d.id)}
-          className="w-full py-2.5 px-4 text-xs font-medium text-white bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 rounded-lg"
+          className="kme-facet w-full py-2.5 px-4 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 dark:hover:bg-blue-500 transition-colors disabled:opacity-50"
         >
           {d.stage === 'Negotiation' ? 'Close Deal as Won' : 'Advance Deal Stage'}
         </button>
@@ -87,6 +103,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
     }
   } else if (record.kind === 'inventory') {
     const i = record.data;
+    system = 'inventory';
     const available = i.onHand - i.reserved;
     title = `${i.sku} · ${i.name}`;
     subtitle = `Inventory · ${i.warehouse}`;
@@ -106,13 +123,14 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
         type="button"
         disabled={busyActionId === i.id}
         onClick={() => onRestockSku(i.id)}
-        className="w-full py-2.5 px-4 text-xs font-medium text-white bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 rounded-lg"
+        className="kme-facet w-full py-2.5 px-4 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 dark:hover:bg-blue-500 transition-colors disabled:opacity-50"
       >
         {busyActionId === i.id ? 'Creating PO...' : 'Issue Restock PO (60 Units)'}
       </button>
     );
   } else if (record.kind === 'project') {
     const p = record.data;
+    system = 'projects';
     const burn = ((p.budgetSpent / p.budgetTotal) * 100).toFixed(1);
     title = `${p.code} · ${p.name}`;
     subtitle = `Project Management · ${p.client}`;
@@ -133,7 +151,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
           type="button"
           disabled={busyActionId === p.id}
           onClick={() => onCompleteMilestone(p.id)}
-          className="w-full py-2.5 px-4 text-xs font-medium text-white bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 rounded-lg"
+          className="kme-facet w-full py-2.5 px-4 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 dark:hover:bg-blue-500 transition-colors disabled:opacity-50"
         >
           {busyActionId === p.id ? 'Updating...' : 'Log Milestone Progress (+12%)'}
         </button>
@@ -141,6 +159,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
     }
   } else if (record.kind === 'hr_req') {
     const r = record.data;
+    system = 'hr';
     title = `${r.id} · ${r.role}`;
     subtitle = `HR Requisition · ${r.department}`;
     rows = [
@@ -158,7 +177,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
           type="button"
           disabled={busyActionId === r.id}
           onClick={() => onApproveRequisition(r.id)}
-          className="w-full py-2.5 px-4 text-xs font-medium text-white bg-sky-600 hover:bg-sky-700 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 rounded-lg"
+          className="kme-facet w-full py-2.5 px-4 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 dark:hover:bg-blue-500 transition-colors disabled:opacity-50"
         >
           {busyActionId === r.id ? 'Approving...' : 'Approve Requisition'}
         </button>
@@ -166,6 +185,7 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
     }
   } else if (record.kind === 'hr_dept') {
     const d = record.data;
+    system = 'hr';
     title = d.department;
     subtitle = `HR Division · Lead: ${d.lead}`;
     rows = [
@@ -176,26 +196,31 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
       { label: 'Annualized Attrition', value: `${d.attritionPct}%` },
       { label: 'Monthly Payroll', value: formatCurrency(d.monthlyPayroll) },
     ];
-    impactNote = 'Division utilization and headcount feed directly into Project Management capacity and Bookkeeping payroll.';
+    impactNote =
+      'Division utilization and headcount feed directly into Project Management capacity and Bookkeeping payroll.';
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
+    <div className="fixed inset-0 z-50 flex justify-end p-0 sm:p-3">
       <div
-        className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
+        className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs"
         onClick={onClose}
         aria-hidden="true"
       />
       <aside
         role="dialog"
-        aria-label="Record details"
-        className="relative z-10 w-full max-w-md bg-white/95 dark:bg-[#090D18]/95 backdrop-blur-2xl border-l border-slate-200/80 dark:border-white/[0.09] h-full flex flex-col justify-between p-6 overflow-y-auto"
+        aria-modal="true"
+        aria-label="Record spatial inspector"
+        className="kme-plane-active kme-plane-enter relative z-10 w-full max-w-md sm:rounded-xl h-full flex flex-col justify-between p-6 overflow-y-auto"
       >
         <div>
-          <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200/80 dark:border-white/[0.08]">
-            <div>
-              <p className="text-xs font-medium text-sky-600 dark:text-sky-400">{subtitle}</p>
-              <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100 mt-1">
+          <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200/80 dark:border-slate-800/90">
+            <div className="min-w-0">
+              <div className="inline-flex items-center gap-2 text-xs font-medium text-blue-600 dark:text-blue-400">
+                <GeometryGlyph section={system} className="h-3.5 w-3.5" />
+                <span>{subtitle}</span>
+              </div>
+              <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-white mt-1.5 tracking-tight">
                 {title}
               </h3>
             </div>
@@ -203,24 +228,24 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close inspector"
-              className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-md"
+              className="p-2 -mr-1 text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-blue-500"
             >
               <X className="h-5 w-5" />
             </button>
           </div>
 
-          <dl className="divide-y divide-slate-100 dark:divide-slate-800 my-4">
+          <dl className="divide-y divide-slate-200/80 dark:divide-slate-800/90 my-4">
             {rows.map((r) => (
               <div key={r.label} className="py-3 flex items-baseline justify-between gap-4 text-sm">
                 <dt className="text-slate-500 dark:text-slate-400">{r.label}</dt>
-                <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100 text-right">
+                <dd className="font-mono tabular-nums font-medium text-slate-900 dark:text-white text-right">
                   {r.value}
                 </dd>
               </div>
             ))}
           </dl>
 
-          <div className="p-4 rounded-lg bg-slate-100/80 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/[0.08] text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+          <div className="kme-well p-4 rounded-lg text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
             <span className="font-medium text-slate-900 dark:text-white block mb-1">
               Cross-System Impact
             </span>
@@ -228,15 +253,28 @@ export const DetailDrawer: React.FC<DetailDrawerProps> = ({
           </div>
         </div>
 
-        <div className="pt-6 border-t border-slate-200/80 dark:border-white/[0.08] mt-6 space-y-2.5">
+        <div className="pt-5 border-t border-slate-200/80 dark:border-slate-800/90 mt-6 space-y-2.5">
           {actionButton}
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-full py-2 px-4 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white/80 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.1] rounded-lg hover:bg-slate-50 dark:hover:bg-white/[0.08]"
-          >
-            Close
-          </button>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                onJumpToSystem(system);
+                onClose();
+              }}
+              className="inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 kme-plane rounded-lg hover:border-blue-500/40 whitespace-nowrap"
+            >
+              <span>Open {SYSTEM_LABELS[system]}</span>
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="py-2 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 kme-plane rounded-lg hover:border-slate-400/50 whitespace-nowrap"
+            >
+              Close
+            </button>
+          </div>
         </div>
       </aside>
     </div>
