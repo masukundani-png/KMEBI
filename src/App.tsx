@@ -4,7 +4,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { getUser, onSessionChange, signOut, type SuiteUser } from './lib/kmeSuite';
+import { getUser, signOut, useSession } from './lib/session';
 import { SuiteSignIn } from './components/SuiteSignIn';
 import { apiFetch, openStream, downloadCsv } from './lib/api';
 import { Moon, Pause, Play, RefreshCw, Sun } from 'lucide-react';
@@ -50,6 +50,7 @@ function Dashboard({ userName, onSignOut }: { userName: string; onSignOut: () =>
   const [error, setError] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [inspectedRef, setInspectedRef] = useState<{
     kind: InspectableRecord['kind'];
     id: string;
@@ -170,12 +171,15 @@ function Dashboard({ userName, onSignOut }: { userName: string; onSignOut: () =>
         body: JSON.stringify({ ...payload, timeframe }),
       });
       if (res.ok) {
+        setNotice(null);
         const json = await res.json();
         if (json.snapshot) {
           setSnapshot(json.snapshot);
         } else {
           await fetchSnapshot(timeframe);
         }
+      } else {
+        setNotice(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? 'That action did not go through.');
       }
     } finally {
       setBusyActionId(null);
@@ -227,8 +231,11 @@ function Dashboard({ userName, onSignOut }: { userName: string; onSignOut: () =>
       body: JSON.stringify({ ...next, timeframe }),
     });
     if (res.ok) {
+      setNotice(null);
       const json = await res.json();
       if (json.snapshot) setSnapshot(json.snapshot);
+    } else {
+      setNotice(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? 'Could not save the thresholds.');
     }
   };
 
@@ -269,6 +276,9 @@ function Dashboard({ userName, onSignOut }: { userName: string; onSignOut: () =>
       />
 
       <main className="flex-1 px-4 sm:px-8 py-6 max-w-[1440px] w-full mx-auto space-y-5">
+        {notice && (
+          <p role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm text-amber-200">{notice}</p>
+        )}
         {/* Workspace Heading & Calibration Controls */}
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
@@ -516,8 +526,8 @@ function Dashboard({ userName, onSignOut }: { userName: string; onSignOut: () =>
 
 /** KME BI sits behind the shared KME sign-in. */
 export default function App() {
-  const [user, setUser] = useState<SuiteUser | null>(() => getUser());
-  useEffect(() => onSessionChange(() => setUser(getUser())), []);
-  if (!user) return <SuiteSignIn appName="BI" onSignedIn={setUser} />;
+  const { user, ready } = useSession();
+  if (!ready) return <div className="min-h-screen bg-[#05070C]" aria-busy="true" />;
+  if (!user) return <SuiteSignIn appName="BI" />;
   return <Dashboard userName={user.name} onSignOut={signOut} />;
 }

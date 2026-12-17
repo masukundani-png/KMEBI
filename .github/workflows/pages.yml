@@ -27,6 +27,8 @@ jobs:
         env:
           VITE_STATIC: 'true'
           BASE_PATH: /KMEBI/
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
