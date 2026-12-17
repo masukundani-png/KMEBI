@@ -4,6 +4,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { apiFetch, openStream, downloadCsv } from './lib/api';
 import { Moon, Pause, Play, RefreshCw, Sun } from 'lucide-react';
 import type {
   AlertThresholds,
@@ -98,7 +99,7 @@ export default function App() {
 
   const fetchSnapshot = useCallback(async (tf: TimeframeKey) => {
     try {
-      const res = await fetch(`/api/snapshot?timeframe=${tf}`);
+      const res = await apiFetch(`/api/snapshot?timeframe=${tf}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: ExecutiveSnapshot = await res.json();
       setSnapshot(data);
@@ -118,34 +119,23 @@ export default function App() {
       return;
     }
 
-    const es = new EventSource(`/api/stream?timeframe=${timeframe}`);
-
-    es.addEventListener('snapshot', (event) => {
-      try {
-        const data: ExecutiveSnapshot = JSON.parse((event as MessageEvent).data);
+    const close = openStream(
+      timeframe,
+      (data) => {
         setSnapshot(data);
         setLoading(false);
         setError(null);
-        setStreamConnected(true);
-      } catch {
-        // Ignore malformed frame
-      }
-    });
+      },
+      setStreamConnected
+    );
 
-    es.onerror = () => {
-      setStreamConnected(false);
-    };
-
-    return () => {
-      es.close();
-      setStreamConnected(false);
-    };
+    return close;
   }, [timeframe, liveStreaming, fetchSnapshot]);
 
   const handleSyncNow = async () => {
     setIsSyncing(true);
     try {
-      const res = await fetch('/api/sync', {
+      const res = await apiFetch('/api/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ timeframe }),
@@ -162,7 +152,7 @@ export default function App() {
   const handleExportCsv = () => {
     const sys =
       activeSection === 'overview' || activeSection === 'thresholds' ? 'all' : activeSection;
-    window.location.assign(`/api/export?system=${sys}`);
+    void downloadCsv(sys);
   };
 
   const postAction = async (
@@ -172,7 +162,7 @@ export default function App() {
   ) => {
     setBusyActionId(busyId);
     try {
-      const res = await fetch(endpoint, {
+      const res = await apiFetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...payload, timeframe }),
@@ -229,7 +219,7 @@ export default function App() {
   };
 
   const handleSaveThresholds = async (next: AlertThresholds) => {
-    const res = await fetch('/api/thresholds', {
+    const res = await apiFetch('/api/thresholds', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...next, timeframe }),
