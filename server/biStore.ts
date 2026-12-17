@@ -1,3 +1,4 @@
+import type { BooksShare, CrmShare, HrShare, InventoryShare, ProcurementShare, DocumentsShare, PayrollShare, ProjectsShare, SupportShare } from '../src/lib/kmeSuite.ts';
 import type {
   AlertThresholds,
   CRMDeal,
@@ -585,6 +586,10 @@ class BusinessIntelligenceStore {
     this.tickCount += 1;
     const mod = this.tickCount % 5;
 
+    // Systems fed by the other KME apps show real changes only; the simulated pulse is for sample data.
+    const pulseSystem: SystemKey = (['bookkeeping', 'crm', 'projects', 'inventory', 'hr'] as SystemKey[])[mod];
+    if (this.liveSystems.has(pulseSystem)) return;
+
     // Gentle live telemetry progression across the 5 systems
     if (mod === 0) {
       // Bookkeeping micro-settlement / cash update
@@ -768,14 +773,271 @@ class BusinessIntelligenceStore {
     return alerts;
   }
 
+  /** Which systems are currently fed by the other KME apps (not seed data). */
+  private liveSystems = new Set<SystemKey>();
+  private appliedAt: Partial<Record<SystemKey, number>> = {};
+  private appliedProcurementAt: number | undefined;
+  private appliedSupportAt: number | undefined;
+  private appliedPayrollAt: number | undefined;
+  private appliedDocumentsAt: number | undefined;
+  private seedAttritionPct = 6;
+
+  public isLive(system: SystemKey): boolean {
+    return this.liveSystems.has(system);
+  }
+
+  /**
+   * Replaces seed data with records published by the other KME apps (shared hub).
+   * A feed is applied once per publish, so actions taken here persist until the source app publishes again.
+   */
+  public applySuite(feeds: {
+    crm?: { data: CrmShare; updatedAt: number } | null;
+    projects?: { data: ProjectsShare; updatedAt: number } | null;
+    hr?: { data: HrShare; updatedAt: number } | null;
+    books?: { data: BooksShare; updatedAt: number } | null;
+    inventory?: { data: InventoryShare; updatedAt: number } | null;
+    procurement?: { data: ProcurementShare; updatedAt: number } | null;
+    support?: { data: SupportShare; updatedAt: number } | null;
+    payroll?: { data: PayrollShare; updatedAt: number } | null;
+    documents?: { data: DocumentsShare; updatedAt: number } | null;
+  }): void {
+    const fresh = (k: SystemKey, at?: number) => at !== undefined && this.appliedAt[k] !== at;
+    const stamp = (k: SystemKey, at: number) => {
+      this.appliedAt[k] = at;
+      this.liveSystems.add(k);
+    };
+
+    const crm = feeds.crm;
+    if (crm && fresh('crm', crm.updatedAt)) {
+      const stageOf = (st: string): DealStage | null =>
+        st === 'Closed Lost' ? null : st === 'Lead' || st === 'Qualified' ? 'Discovery' : (st as DealStage);
+      const deals: CRMDeal[] = [];
+      for (const d of crm.data.deals) {
+        const stage = stageOf(d.stage);
+        if (!stage) continue;
+        deals.push({
+          id: d.id,
+          account: d.account || 'Unassigned account',
+          dealName: d.dealName,
+          owner: d.owner,
+          stage,
+          value: d.value,
+          probability: d.probability,
+          expectedClose: d.expectedClose || isoDateOffset(30),
+          daysInStage: 0,
+        });
+      }
+      this.deals = deals;
+      stamp('crm', crm.updatedAt);
+      this.pushEvent({
+        system: 'crm',
+        title: 'Synced from KME CRM',
+        detail: `${deals.length} deals received (${deals.filter((d) => d.stage !== 'Closed Won').length} open).`,
+        severity: 'nominal',
+      });
+    }
+
+    const prj = feeds.projects;
+    if (prj && fresh('projects', prj.updatedAt)) {
+      const RATE = 1_200; // fictional cost per story point; KME Projects does not hold budgets
+      this.projects = prj.data.items.map((p) => ({
+        id: p.id,
+        code: p.code,
+        name: p.name,
+        client: 'Internal',
+        manager: p.manager,
+        progressPct: p.progressPct,
+        budgetTotal: Math.max(1, p.points * RATE),
+        budgetSpent: p.donePoints * RATE,
+        nextMilestone: p.nextTask,
+        dueDate: p.dueDate || isoDateOffset(30),
+        teamSize: p.teamSize,
+        status: p.status,
+      }));
+      stamp('projects', prj.updatedAt);
+      this.pushEvent({
+        system: 'projects',
+        title: 'Synced from KME Projects',
+        detail: `${this.projects.length} project(s) received.`,
+        severity: 'nominal',
+      });
+    }
+
+    const hr = feeds.hr;
+    if (hr && fresh('hr', hr.updatedAt)) {
+      this.departments = hr.data.departments.map((d) => {
+        const attendance = d.headcount ? ((d.headcount - d.onLeave) / d.headcount) * 100 : 100;
+        return {
+          id: `dept-${d.department.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+          department: d.department,
+          headcount: d.headcount,
+          openRequisitions: d.openRequisitions,
+          utilizationPct: Number((attendance * 0.93).toFixed(1)),
+          monthlyPayroll: d.monthlyPayroll,
+          attritionPct: this.seedAttritionPct,
+          attendanceTodayPct: Number(attendance.toFixed(1)),
+          lead: d.lead,
+          status: 'nominal',
+        };
+      });
+      const perHead = (dept: string) => {
+        const d = hr.data.departments.find((x) => x.department === dept);
+        return d && d.headcount ? Math.round((d.monthlyPayroll / d.headcount) * 12) : 0;
+      };
+      this.requisitions = hr.data.requisitions.map((r) => ({
+        id: r.id,
+        role: r.role,
+        department: r.department,
+        priority: r.daysOpen > 30 ? 'Urgent' : 'Standard',
+        targetSalary: perHead(r.department),
+        daysOpen: r.daysOpen,
+        linkedProject: '—',
+        status: 'Open',
+      }));
+      stamp('hr', hr.updatedAt);
+      this.pushEvent({
+        system: 'hr',
+        title: 'Synced from KME HR',
+        detail: `${this.departments.reduce((n, d) => n + d.headcount, 0)} staff and ${this.requisitions.length} open vacancies received.`,
+        severity: 'nominal',
+      });
+    }
+
+    const inv = feeds.inventory;
+    if (inv && fresh('inventory', inv.updatedAt)) {
+      const WAREHOUSES = ['North Hub', 'West Depot', 'Central Vault'] as const;
+      this.inventory = inv.data.items.map((i) => {
+        const available = i.onHand - i.reserved;
+        const status: Severity = available <= 0 ? 'critical' : i.onHand <= i.reorderPoint ? 'warning' : 'nominal';
+        return {
+          id: i.id,
+          sku: i.sku,
+          name: i.name,
+          warehouse: (WAREHOUSES as readonly string[]).includes(i.warehouse)
+            ? (i.warehouse as (typeof WAREHOUSES)[number])
+            : 'Central Vault',
+          category: i.category,
+          onHand: i.onHand,
+          reserved: i.reserved,
+          reorderPoint: i.reorderPoint,
+          unitCost: i.unitCost,
+          incomingPoUnits: i.incomingPoUnits,
+          status,
+        };
+      });
+      stamp('inventory', inv.updatedAt);
+      this.pushEvent({
+        system: 'inventory',
+        title: 'Synced from KME Inventory',
+        detail: `${this.inventory.length} stock lines received (${this.inventory.filter((i) => i.status !== 'nominal').length} need attention).`,
+        severity: 'nominal',
+      });
+    }
+
+    const proc = feeds.procurement;
+    if (proc && this.appliedProcurementAt !== proc.updatedAt) {
+      // Supplier orders become accounts-payable entries; they replace the ones from the last sync.
+      const today = isoDateOffset(0);
+      const payable: LedgerEntry[] = proc.data.orders
+        .filter((o) => o.status !== 'Cancelled')
+        .map((o) => ({
+          id: `proc-${o.id}`,
+          date: o.issuedOn,
+          counterparty: `${o.supplier} (${o.number})`,
+          category: 'AP Vendor' as const,
+          systemSource: 'inventory' as SystemKey,
+          amount: o.total,
+          type: 'outflow' as const,
+          dueDate: o.dueOn,
+          status: o.paid ? ('Settled' as const) : o.dueOn < today ? ('Overdue' as const) : ('Pending' as const),
+        }));
+      this.ledgerEntries = [...payable, ...this.ledgerEntries.filter((e) => !e.id.startsWith('proc-'))];
+      this.appliedProcurementAt = proc.updatedAt;
+      this.pushEvent({
+        system: 'inventory',
+        title: 'Synced from KME Procurement',
+        detail: `${payable.length} supplier order(s) received (${payable.filter((e) => e.status !== 'Settled').length} unpaid, ${proc.data.pendingApprovals} requisition(s) awaiting approval).`,
+        severity: 'nominal',
+      });
+    }
+
+    const sup = feeds.support;
+    if (sup && this.appliedSupportAt !== sup.updatedAt) {
+      const now = Date.now();
+      const open = sup.data.tickets.filter((t) => t.status !== 'Resolved' && t.status !== 'Closed');
+      const late = open.filter((t) => new Date(t.dueAt).getTime() < now);
+      const complaints = open.filter((t) => t.kind === 'Complaint').length;
+      this.appliedSupportAt = sup.updatedAt;
+      this.pushEvent({
+        system: 'crm',
+        title: 'Synced from KME Support',
+        detail: `${open.length} open ticket(s), ${late.length} past deadline, ${complaints} open complaint(s).`,
+        severity: late.length ? 'warning' : 'nominal',
+      });
+    }
+
+    const pay = feeds.payroll;
+    if (pay && this.appliedPayrollAt !== pay.updatedAt) {
+      // Approved and paid pay runs become payroll outflows; they replace the ones from the last sync.
+      const entries: LedgerEntry[] = pay.data.runs
+        .filter((r) => r.status !== 'Draft')
+        .map((r) => ({
+          id: `pay-${r.id}`,
+          date: r.paidOn ?? `${r.period}-25`,
+          counterparty: `Payroll ${r.period} (${r.headcount} staff)`,
+          category: 'Payroll' as const,
+          systemSource: 'hr' as SystemKey,
+          amount: r.employerCost,
+          type: 'outflow' as const,
+          dueDate: r.paidOn ?? `${r.period}-25`,
+          status: r.status === 'Paid' ? ('Settled' as const) : ('Pending' as const),
+        }));
+      this.ledgerEntries = [...entries, ...this.ledgerEntries.filter((e) => !e.id.startsWith('pay-'))];
+      this.appliedPayrollAt = pay.updatedAt;
+      this.pushEvent({
+        system: 'hr',
+        title: 'Synced from KME Payroll',
+        detail: `${entries.length} approved or paid pay run(s) received. Draft runs are not counted.`,
+        severity: 'nominal',
+      });
+    }
+
+    const docs = feeds.documents;
+    if (docs && this.appliedDocumentsAt !== docs.updatedAt) {
+      const today = isoDateOffset(0);
+      const list = docs.data.documents.filter((d) => d.status !== 'Archived');
+      const overdue = list.filter((d) => d.reviewBy && d.reviewBy < today).length;
+      this.appliedDocumentsAt = docs.updatedAt;
+      this.pushEvent({
+        system: 'hr',
+        title: 'Synced from KME Documents',
+        detail: `${list.length} shared document(s), ${list.filter((d) => d.status === 'In review').length} awaiting approval, ${overdue} overdue for review.`,
+        severity: overdue ? 'warning' : 'nominal',
+      });
+    }
+
+    const books = feeds.books;
+    if (books && fresh('bookkeeping', books.updatedAt)) {
+      this.baseRevenue30d = Math.max(1, Math.round(books.data.income / 12));
+      this.baseExpenses30d = Math.max(0, Math.round((books.data.expenses + books.data.tax) / 12));
+      stamp('bookkeeping', books.updatedAt);
+      this.pushEvent({
+        system: 'bookkeeping',
+        title: 'Synced from the accounting app',
+        detail: 'Revenue and expense run-rate updated from the latest annual figures.',
+        severity: 'nominal',
+      });
+    }
+  }
+
   public getSnapshot(timeframe: TimeframeKey = '30d'): ExecutiveSnapshot {
     const totalHeadcount = this.departments.reduce((s, d) => s + d.headcount, 0);
     const openRequisitions = this.requisitions.filter((r) => r.status === 'Open').length;
     const monthlyPayroll = this.departments.reduce((s, d) => s + d.monthlyPayroll, 0);
     const avgUtilization =
-      this.departments.reduce((s, d) => s + d.utilizationPct * d.headcount, 0) / totalHeadcount;
+      this.departments.reduce((s, d) => s + d.utilizationPct * d.headcount, 0) / (totalHeadcount || 1);
     const avgAttrition =
-      this.departments.reduce((s, d) => s + d.attritionPct * d.headcount, 0) / totalHeadcount;
+      this.departments.reduce((s, d) => s + d.attritionPct * d.headcount, 0) / (totalHeadcount || 1);
 
     // Bookkeeping calculations
     const multiplier = timeframe === 'today' ? 0.08 : timeframe === '7d' ? 0.27 : timeframe === 'qtd' ? 2.65 : 1;
@@ -847,7 +1109,7 @@ class BusinessIntelligenceStore {
     const pendingPoCount = this.inventory.filter((i) => i.incomingPoUnits > 0).length;
     const healthySkus = this.inventory.filter((i) => i.onHand - i.reserved > 5).length;
     const fillRatePct = Number(
-      (((healthySkus / this.inventory.length) * 100) - stockoutCount * 3.2).toFixed(1)
+      (((healthySkus / (this.inventory.length || 1)) * 100) - stockoutCount * 3.2).toFixed(1)
     );
 
     const alerts = this.computeAlerts();
@@ -860,6 +1122,7 @@ class BusinessIntelligenceStore {
       syncStatuses: [
         {
           system: 'hr',
+          live: this.liveSystems.has('hr'),
           label: 'HR Core',
           recordsCount: totalHeadcount + openRequisitions,
           lastSyncedAt: nowTime,
@@ -869,6 +1132,7 @@ class BusinessIntelligenceStore {
         },
         {
           system: 'bookkeeping',
+          live: this.liveSystems.has('bookkeeping'),
           label: 'Bookkeeping',
           recordsCount: this.ledgerEntries.length,
           lastSyncedAt: nowTime,
@@ -878,6 +1142,7 @@ class BusinessIntelligenceStore {
         },
         {
           system: 'crm',
+          live: this.liveSystems.has('crm'),
           label: 'CRM Pipeline',
           recordsCount: this.deals.length,
           lastSyncedAt: nowTime,
@@ -885,6 +1150,7 @@ class BusinessIntelligenceStore {
         },
         {
           system: 'projects',
+          live: this.liveSystems.has('projects'),
           label: 'Projects',
           recordsCount: this.projects.length,
           lastSyncedAt: nowTime,
@@ -894,6 +1160,7 @@ class BusinessIntelligenceStore {
         },
         {
           system: 'inventory',
+          live: this.liveSystems.has('inventory'),
           label: 'Inventory',
           recordsCount: this.inventory.length,
           lastSyncedAt: nowTime,

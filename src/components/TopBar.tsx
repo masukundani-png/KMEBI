@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download, LogOut } from 'lucide-react';
 import type { NavSection } from '../types/bi';
 import { SECTION_TITLES } from '../lib/formatters';
 import { GeometryGlyph } from './GeometryIcons';
@@ -8,6 +8,8 @@ interface TopBarProps {
   activeSection: NavSection;
   onSelectHome: () => void;
   onExportCsv: () => void;
+  userName: string;
+  onSignOut: () => void;
 }
 
 /**
@@ -18,6 +20,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   activeSection,
   onSelectHome,
   onExportCsv,
+  userName,
+  onSignOut,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -60,18 +64,18 @@ export const TopBar: React.FC<TopBarProps> = ({
             {!imgFailed ? (
               <img
                 src={`${import.meta.env.BASE_URL}src/assets/images/avatar_stakeholder_1797424973670.jpg`}
-                alt="Claire Bennett"
+                alt={userName}
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
                 className="h-8 w-8 rounded-lg object-cover border border-slate-300/80 dark:border-slate-700 shrink-0"
               />
             ) : (
               <div className="h-8 w-8 rounded-lg bg-slate-200 dark:bg-slate-800 flex items-center justify-center text-xs font-semibold text-slate-700 dark:text-slate-200 shrink-0">
-                CB
+                {userName.slice(0, 2).toUpperCase()}
               </div>
             )}
             <span className="hidden lg:inline text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
-              Claire Bennett
+              {userName}
             </span>
           </div>
 
@@ -82,6 +86,15 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             <Download className="h-3.5 w-3.5" />
             <span>Export CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={onSignOut}
+            title="Sign out of all KME apps"
+            aria-label="Sign out"
+            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <LogOut className="h-4 w-4" />
           </button>
         </div>
       </div>
