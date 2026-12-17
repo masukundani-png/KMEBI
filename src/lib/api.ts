@@ -33,6 +33,7 @@ async function localStore() {
     procurement: read('procurement'),
     support: read('support'),
     payroll: read('payroll'),
+    documents: read('documents'),
   });
   return store;
 }

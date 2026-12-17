@@ -1,4 +1,4 @@
-import type { BooksShare, CrmShare, HrShare, InventoryShare, ProcurementShare, PayrollShare, ProjectsShare, SupportShare } from '../src/lib/kmeSuite.ts';
+import type { BooksShare, CrmShare, HrShare, InventoryShare, ProcurementShare, DocumentsShare, PayrollShare, ProjectsShare, SupportShare } from '../src/lib/kmeSuite.ts';
 import type {
   AlertThresholds,
   CRMDeal,
@@ -779,6 +779,7 @@ class BusinessIntelligenceStore {
   private appliedProcurementAt: number | undefined;
   private appliedSupportAt: number | undefined;
   private appliedPayrollAt: number | undefined;
+  private appliedDocumentsAt: number | undefined;
   private seedAttritionPct = 6;
 
   public isLive(system: SystemKey): boolean {
@@ -798,6 +799,7 @@ class BusinessIntelligenceStore {
     procurement?: { data: ProcurementShare; updatedAt: number } | null;
     support?: { data: SupportShare; updatedAt: number } | null;
     payroll?: { data: PayrollShare; updatedAt: number } | null;
+    documents?: { data: DocumentsShare; updatedAt: number } | null;
   }): void {
     const fresh = (k: SystemKey, at?: number) => at !== undefined && this.appliedAt[k] !== at;
     const stamp = (k: SystemKey, at: number) => {
@@ -997,6 +999,20 @@ class BusinessIntelligenceStore {
         title: 'Synced from KME Payroll',
         detail: `${entries.length} approved or paid pay run(s) received. Draft runs are not counted.`,
         severity: 'nominal',
+      });
+    }
+
+    const docs = feeds.documents;
+    if (docs && this.appliedDocumentsAt !== docs.updatedAt) {
+      const today = isoDateOffset(0);
+      const list = docs.data.documents.filter((d) => d.status !== 'Archived');
+      const overdue = list.filter((d) => d.reviewBy && d.reviewBy < today).length;
+      this.appliedDocumentsAt = docs.updatedAt;
+      this.pushEvent({
+        system: 'hr',
+        title: 'Synced from KME Documents',
+        detail: `${list.length} shared document(s), ${list.filter((d) => d.status === 'In review').length} awaiting approval, ${overdue} overdue for review.`,
+        severity: overdue ? 'warning' : 'nominal',
       });
     }
 
