@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: kme-bi
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/snapshot
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
