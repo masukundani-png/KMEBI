@@ -518,6 +518,6 @@ function Dashboard({ userName, onSignOut }: { userName: string; onSignOut: () =>
 export default function App() {
   const [user, setUser] = useState<SuiteUser | null>(() => getUser());
   useEffect(() => onSessionChange(() => setUser(getUser())), []);
-  if (!user) return <SuiteSignIn appName="KME BI" onSignedIn={setUser} />;
+  if (!user) return <SuiteSignIn appName="BI" onSignedIn={setUser} />;
   return <Dashboard userName={user.name} onSignOut={signOut} />;
 }
