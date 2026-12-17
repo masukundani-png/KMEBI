@@ -29,6 +29,7 @@ const T = {
   pay_runs: [{ id: 'p1', period: '2026-03', status: 'Approved', paid_on: null }],
   pay_lines: [{ run_id: 'p1', gross: '30000.00', net: '25039.80', paye: '4783.08', employer_cost: '30477.12' }, { run_id: 'p1', gross: '10000', net: '8000', paye: '1000', employer_cost: '10200' }],
   documents: [{ id: 'x1', title: 'Policy', category: 'Policy', status: 'Approved', updated_at: 'u', review_by: null, linked_to: null, confidential: false }, { id: 'x2', title: 'Secret', category: 'HR', status: 'Draft', updated_at: 'u', confidential: true }],
+  books_summary: [{ id: 'company', data: { currency: 'ZAR', income: 1200000.5, expenses: 800000, tax: 90000, netSurplus: 310000 } }],
   document_versions: [{ document_id: 'x1', number: 1 }, { document_id: 'x1', number: 3 }],
 };
 
@@ -42,6 +43,7 @@ describe('live feeds', () => {
     expect(feeds.procurement?.orders[0]).toMatchObject({ number: 'PO-0003', supplier: 'Dell', total: 200 });
     expect(feeds.procurement?.receipts).toEqual([{ id: 'r1', orderNumber: 'PO-0003', sku: 'LT-1', qty: 2, receivedAt: '2026-03-02' }]);
     expect(feeds.support?.tickets[0]).toMatchObject({ number: 'TKT-0007', customer: 'Ada' });
+    expect(feeds.books).toEqual({ currency: 'ZAR', income: 1200000.5, expenses: 800000, tax: 90000, netSurplus: 310000 })
     expect(feeds.payroll?.runs[0]).toMatchObject({ headcount: 2, gross: 40000, net: 33039.8, paye: 5783.08, employerCost: 40677.12 });
   });
 
@@ -49,6 +51,12 @@ describe('live feeds', () => {
     const { feeds } = await fetchLiveFeeds(client(T));
     expect(feeds.documents?.documents).toHaveLength(1);
     expect(feeds.documents?.documents[0]).toMatchObject({ title: 'Policy', version: 3 });
+  });
+
+  it('keeps demo figures for the books until the Owner has saved them', async () => {
+    const { feeds, missing } = await fetchLiveFeeds(client({ ...T, books_summary: [] }));
+    expect(missing).toEqual(['books']);
+    expect(feeds.books).toBeUndefined();
   });
 
   it('reports domains it cannot read so BI can fall back to demo data', async () => {

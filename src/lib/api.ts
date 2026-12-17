@@ -67,7 +67,7 @@ async function localStore() {
     crm: feed('crm', read('crm')) as never,
     projects: read('projects'),
     hr: read('hr'),
-    books: read('books'),
+    books: feed('books', read('books')) as never,
     inventory: feed('inventory', read('inventory')) as never,
     procurement: feed('procurement', read('procurement')) as never,
     support: feed('support', read('support')) as never,
