@@ -1,4 +1,4 @@
-import type { BooksShare, CrmShare, HrShare, InventoryShare, ProjectsShare } from '../src/lib/kmeSuite.ts';
+import type { BooksShare, CrmShare, HrShare, InventoryShare, ProcurementShare, ProjectsShare } from '../src/lib/kmeSuite.ts';
 import type {
   AlertThresholds,
   CRMDeal,
@@ -776,6 +776,7 @@ class BusinessIntelligenceStore {
   /** Which systems are currently fed by the other KME apps (not seed data). */
   private liveSystems = new Set<SystemKey>();
   private appliedAt: Partial<Record<SystemKey, number>> = {};
+  private appliedProcurementAt: number | undefined;
   private seedAttritionPct = 6;
 
   public isLive(system: SystemKey): boolean {
@@ -792,6 +793,7 @@ class BusinessIntelligenceStore {
     hr?: { data: HrShare; updatedAt: number } | null;
     books?: { data: BooksShare; updatedAt: number } | null;
     inventory?: { data: InventoryShare; updatedAt: number } | null;
+    procurement?: { data: ProcurementShare; updatedAt: number } | null;
   }): void {
     const fresh = (k: SystemKey, at?: number) => at !== undefined && this.appliedAt[k] !== at;
     const stamp = (k: SystemKey, at: number) => {
@@ -922,6 +924,33 @@ class BusinessIntelligenceStore {
         system: 'inventory',
         title: 'Synced from KME Inventory',
         detail: `${this.inventory.length} stock lines received (${this.inventory.filter((i) => i.status !== 'nominal').length} need attention).`,
+        severity: 'nominal',
+      });
+    }
+
+    const proc = feeds.procurement;
+    if (proc && this.appliedProcurementAt !== proc.updatedAt) {
+      // Supplier orders become accounts-payable entries; they replace the ones from the last sync.
+      const today = isoDateOffset(0);
+      const payable: LedgerEntry[] = proc.data.orders
+        .filter((o) => o.status !== 'Cancelled')
+        .map((o) => ({
+          id: `proc-${o.id}`,
+          date: o.issuedOn,
+          counterparty: `${o.supplier} (${o.number})`,
+          category: 'AP Vendor' as const,
+          systemSource: 'inventory' as SystemKey,
+          amount: o.total,
+          type: 'outflow' as const,
+          dueDate: o.dueOn,
+          status: o.paid ? ('Settled' as const) : o.dueOn < today ? ('Overdue' as const) : ('Pending' as const),
+        }));
+      this.ledgerEntries = [...payable, ...this.ledgerEntries.filter((e) => !e.id.startsWith('proc-'))];
+      this.appliedProcurementAt = proc.updatedAt;
+      this.pushEvent({
+        system: 'inventory',
+        title: 'Synced from KME Procurement',
+        detail: `${payable.length} supplier order(s) received (${payable.filter((e) => e.status !== 'Settled').length} unpaid, ${proc.data.pendingApprovals} requisition(s) awaiting approval).`,
         severity: 'nominal',
       });
     }
