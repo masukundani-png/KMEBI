@@ -1,4 +1,4 @@
-import type { BooksShare, CrmShare, HrShare, ProjectsShare } from '../src/lib/kmeSuite.ts';
+import type { BooksShare, CrmShare, HrShare, InventoryShare, ProjectsShare } from '../src/lib/kmeSuite.ts';
 import type {
   AlertThresholds,
   CRMDeal,
@@ -791,6 +791,7 @@ class BusinessIntelligenceStore {
     projects?: { data: ProjectsShare; updatedAt: number } | null;
     hr?: { data: HrShare; updatedAt: number } | null;
     books?: { data: BooksShare; updatedAt: number } | null;
+    inventory?: { data: InventoryShare; updatedAt: number } | null;
   }): void {
     const fresh = (k: SystemKey, at?: number) => at !== undefined && this.appliedAt[k] !== at;
     const stamp = (k: SystemKey, at: number) => {
@@ -894,6 +895,37 @@ class BusinessIntelligenceStore {
       });
     }
 
+    const inv = feeds.inventory;
+    if (inv && fresh('inventory', inv.updatedAt)) {
+      const WAREHOUSES = ['North Hub', 'West Depot', 'Central Vault'] as const;
+      this.inventory = inv.data.items.map((i) => {
+        const available = i.onHand - i.reserved;
+        const status: Severity = available <= 0 ? 'critical' : i.onHand <= i.reorderPoint ? 'warning' : 'nominal';
+        return {
+          id: i.id,
+          sku: i.sku,
+          name: i.name,
+          warehouse: (WAREHOUSES as readonly string[]).includes(i.warehouse)
+            ? (i.warehouse as (typeof WAREHOUSES)[number])
+            : 'Central Vault',
+          category: i.category,
+          onHand: i.onHand,
+          reserved: i.reserved,
+          reorderPoint: i.reorderPoint,
+          unitCost: i.unitCost,
+          incomingPoUnits: i.incomingPoUnits,
+          status,
+        };
+      });
+      stamp('inventory', inv.updatedAt);
+      this.pushEvent({
+        system: 'inventory',
+        title: 'Synced from KME Inventory',
+        detail: `${this.inventory.length} stock lines received (${this.inventory.filter((i) => i.status !== 'nominal').length} need attention).`,
+        severity: 'nominal',
+      });
+    }
+
     const books = feeds.books;
     if (books && fresh('bookkeeping', books.updatedAt)) {
       this.baseRevenue30d = Math.max(1, Math.round(books.data.income / 12));
@@ -987,7 +1019,7 @@ class BusinessIntelligenceStore {
     const pendingPoCount = this.inventory.filter((i) => i.incomingPoUnits > 0).length;
     const healthySkus = this.inventory.filter((i) => i.onHand - i.reserved > 5).length;
     const fillRatePct = Number(
-      (((healthySkus / this.inventory.length) * 100) - stockoutCount * 3.2).toFixed(1)
+      (((healthySkus / (this.inventory.length || 1)) * 100) - stockoutCount * 3.2).toFixed(1)
     );
 
     const alerts = this.computeAlerts();

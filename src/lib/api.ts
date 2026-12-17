@@ -29,6 +29,7 @@ async function localStore() {
     projects: read('projects'),
     hr: read('hr'),
     books: read('books'),
+    inventory: read('inventory'),
   });
   return store;
 }
