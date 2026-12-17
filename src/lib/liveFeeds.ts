@@ -19,9 +19,10 @@ export interface LiveFeeds {
   support?: SupportShare;
   payroll?: PayrollShare;
   documents?: DocumentsShare;
+  books?: BooksShare;
 }
 export type Domain = keyof LiveFeeds;
-export const LIVE_DOMAINS: Domain[] = ['crm', 'inventory', 'procurement', 'support', 'payroll', 'documents'];
+export const LIVE_DOMAINS: Domain[] = ['crm', 'inventory', 'procurement', 'support', 'payroll', 'documents', 'books'];
 export type { BooksShare };
 
 type R = Record<string, unknown>;
@@ -98,6 +99,13 @@ const BUILDERS: Record<Domain, Builder> = {
         reviewBy: d.review_by ? str(d.review_by) : undefined, linkedTo: d.linked_to ? str(d.linked_to) : undefined,
       })),
     } satisfies DocumentsShare;
+  },
+  /** Accounting saves a small summary next to the books (Owner only); nothing saved yet means BI keeps its demo figures. */
+  async books(c) {
+    const r = (await rows(c, 'books_summary')).find((x) => x.id === 'company');
+    if (!r) throw new Error('No books have been saved yet.');
+    const d = (r.data ?? {}) as R;
+    return { currency: str(d.currency), income: num(d.income), expenses: num(d.expenses), tax: num(d.tax), netSurplus: num(d.netSurplus) } satisfies BooksShare;
   },
 };
 
