@@ -59,7 +59,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <div className="hidden sm:flex items-center gap-2.5">
             {!imgFailed ? (
               <img
-                src="/src/assets/images/avatar_stakeholder_1797424973670.jpg"
+                src={`${import.meta.env.BASE_URL}src/assets/images/avatar_stakeholder_1797424973670.jpg`}
                 alt="Claire Bennett"
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
