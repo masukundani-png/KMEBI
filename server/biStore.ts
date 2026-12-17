@@ -1,4 +1,4 @@
-import type { BooksShare, CrmShare, HrShare, InventoryShare, ProcurementShare, ProjectsShare } from '../src/lib/kmeSuite.ts';
+import type { BooksShare, CrmShare, HrShare, InventoryShare, ProcurementShare, ProjectsShare, SupportShare } from '../src/lib/kmeSuite.ts';
 import type {
   AlertThresholds,
   CRMDeal,
@@ -777,6 +777,7 @@ class BusinessIntelligenceStore {
   private liveSystems = new Set<SystemKey>();
   private appliedAt: Partial<Record<SystemKey, number>> = {};
   private appliedProcurementAt: number | undefined;
+  private appliedSupportAt: number | undefined;
   private seedAttritionPct = 6;
 
   public isLive(system: SystemKey): boolean {
@@ -794,6 +795,7 @@ class BusinessIntelligenceStore {
     books?: { data: BooksShare; updatedAt: number } | null;
     inventory?: { data: InventoryShare; updatedAt: number } | null;
     procurement?: { data: ProcurementShare; updatedAt: number } | null;
+    support?: { data: SupportShare; updatedAt: number } | null;
   }): void {
     const fresh = (k: SystemKey, at?: number) => at !== undefined && this.appliedAt[k] !== at;
     const stamp = (k: SystemKey, at: number) => {
@@ -952,6 +954,21 @@ class BusinessIntelligenceStore {
         title: 'Synced from KME Procurement',
         detail: `${payable.length} supplier order(s) received (${payable.filter((e) => e.status !== 'Settled').length} unpaid, ${proc.data.pendingApprovals} requisition(s) awaiting approval).`,
         severity: 'nominal',
+      });
+    }
+
+    const sup = feeds.support;
+    if (sup && this.appliedSupportAt !== sup.updatedAt) {
+      const now = Date.now();
+      const open = sup.data.tickets.filter((t) => t.status !== 'Resolved' && t.status !== 'Closed');
+      const late = open.filter((t) => new Date(t.dueAt).getTime() < now);
+      const complaints = open.filter((t) => t.kind === 'Complaint').length;
+      this.appliedSupportAt = sup.updatedAt;
+      this.pushEvent({
+        system: 'crm',
+        title: 'Synced from KME Support',
+        detail: `${open.length} open ticket(s), ${late.length} past deadline, ${complaints} open complaint(s).`,
+        severity: late.length ? 'warning' : 'nominal',
       });
     }
 

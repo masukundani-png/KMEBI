@@ -31,6 +31,7 @@ async function localStore() {
     books: read('books'),
     inventory: read('inventory'),
     procurement: read('procurement'),
+    support: read('support'),
   });
   return store;
 }
