@@ -12,6 +12,8 @@ export interface SystemSyncStatus {
   recordsCount: number;
   lastSyncedAt: string;
   syncState: 'synced' | 'syncing' | 'attention';
+  /** True when this system is fed live by another KME app instead of sample data. */
+  live?: boolean;
 }
 
 export interface TimeSeriesPoint {

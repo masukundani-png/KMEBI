@@ -4,6 +4,8 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { getUser, onSessionChange, signOut, type SuiteUser } from './lib/kmeSuite';
+import { SuiteSignIn } from './components/SuiteSignIn';
 import { apiFetch, openStream, downloadCsv } from './lib/api';
 import { Moon, Pause, Play, RefreshCw, Sun } from 'lucide-react';
 import type {
@@ -36,7 +38,7 @@ const TIMEFRAMES: { id: TimeframeKey; label: string }[] = [
   { id: 'qtd', label: 'QTD' },
 ];
 
-export default function App() {
+function Dashboard({ userName, onSignOut }: { userName: string; onSignOut: () => void }) {
   const [activeSection, setActiveSection] = useState<NavSection>('overview');
   const [timeframe, setTimeframe] = useState<TimeframeKey>('30d');
   const [liveStreaming, setLiveStreaming] = useState(true);
@@ -262,6 +264,8 @@ export default function App() {
         activeSection={activeSection}
         onSelectHome={() => setActiveSection('overview')}
         onExportCsv={handleExportCsv}
+        userName={userName}
+        onSignOut={onSignOut}
       />
 
       <main className="flex-1 px-4 sm:px-8 py-6 max-w-[1440px] w-full mx-auto space-y-5">
@@ -274,6 +278,22 @@ export default function App() {
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
               Unified real-time intelligence across Bookkeeping, CRM, Projects, Inventory, and HR.
             </p>
+            {snapshot && (
+              <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Data sources">
+                {snapshot.syncStatuses.map((st) => (
+                  <li
+                    key={st.system}
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-mono ${
+                      st.live
+                        ? 'border-emerald-500/50 text-emerald-600 dark:text-emerald-400'
+                        : 'border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {st.label}: {st.live ? 'live from app' : 'sample data'}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -492,4 +512,12 @@ export default function App() {
       />
     </div>
   );
+}
+
+/** KME BI sits behind the shared KME sign-in. */
+export default function App() {
+  const [user, setUser] = useState<SuiteUser | null>(() => getUser());
+  useEffect(() => onSessionChange(() => setUser(getUser())), []);
+  if (!user) return <SuiteSignIn appName="KME BI" onSignedIn={setUser} />;
+  return <Dashboard userName={user.name} onSignOut={signOut} />;
 }

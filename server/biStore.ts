@@ -1,3 +1,4 @@
+import type { BooksShare, CrmShare, HrShare, ProjectsShare } from '../src/lib/kmeSuite.ts';
 import type {
   AlertThresholds,
   CRMDeal,
@@ -585,6 +586,10 @@ class BusinessIntelligenceStore {
     this.tickCount += 1;
     const mod = this.tickCount % 5;
 
+    // Systems fed by the other KME apps show real changes only; the simulated pulse is for sample data.
+    const pulseSystem: SystemKey = (['bookkeeping', 'crm', 'projects', 'inventory', 'hr'] as SystemKey[])[mod];
+    if (this.liveSystems.has(pulseSystem)) return;
+
     // Gentle live telemetry progression across the 5 systems
     if (mod === 0) {
       // Bookkeeping micro-settlement / cash update
@@ -768,14 +773,149 @@ class BusinessIntelligenceStore {
     return alerts;
   }
 
+  /** Which systems are currently fed by the other KME apps (not seed data). */
+  private liveSystems = new Set<SystemKey>();
+  private appliedAt: Partial<Record<SystemKey, number>> = {};
+  private seedAttritionPct = 6;
+
+  public isLive(system: SystemKey): boolean {
+    return this.liveSystems.has(system);
+  }
+
+  /**
+   * Replaces seed data with records published by the other KME apps (shared hub).
+   * A feed is applied once per publish, so actions taken here persist until the source app publishes again.
+   */
+  public applySuite(feeds: {
+    crm?: { data: CrmShare; updatedAt: number } | null;
+    projects?: { data: ProjectsShare; updatedAt: number } | null;
+    hr?: { data: HrShare; updatedAt: number } | null;
+    books?: { data: BooksShare; updatedAt: number } | null;
+  }): void {
+    const fresh = (k: SystemKey, at?: number) => at !== undefined && this.appliedAt[k] !== at;
+    const stamp = (k: SystemKey, at: number) => {
+      this.appliedAt[k] = at;
+      this.liveSystems.add(k);
+    };
+
+    const crm = feeds.crm;
+    if (crm && fresh('crm', crm.updatedAt)) {
+      const stageOf = (st: string): DealStage | null =>
+        st === 'Closed Lost' ? null : st === 'Lead' || st === 'Qualified' ? 'Discovery' : (st as DealStage);
+      const deals: CRMDeal[] = [];
+      for (const d of crm.data.deals) {
+        const stage = stageOf(d.stage);
+        if (!stage) continue;
+        deals.push({
+          id: d.id,
+          account: d.account || 'Unassigned account',
+          dealName: d.dealName,
+          owner: d.owner,
+          stage,
+          value: d.value,
+          probability: d.probability,
+          expectedClose: d.expectedClose || isoDateOffset(30),
+          daysInStage: 0,
+        });
+      }
+      this.deals = deals;
+      stamp('crm', crm.updatedAt);
+      this.pushEvent({
+        system: 'crm',
+        title: 'Synced from KME CRM',
+        detail: `${deals.length} deals received (${deals.filter((d) => d.stage !== 'Closed Won').length} open).`,
+        severity: 'nominal',
+      });
+    }
+
+    const prj = feeds.projects;
+    if (prj && fresh('projects', prj.updatedAt)) {
+      const RATE = 1_200; // fictional cost per story point; KME Projects does not hold budgets
+      this.projects = prj.data.items.map((p) => ({
+        id: p.id,
+        code: p.code,
+        name: p.name,
+        client: 'Internal',
+        manager: p.manager,
+        progressPct: p.progressPct,
+        budgetTotal: Math.max(1, p.points * RATE),
+        budgetSpent: p.donePoints * RATE,
+        nextMilestone: p.nextTask,
+        dueDate: p.dueDate || isoDateOffset(30),
+        teamSize: p.teamSize,
+        status: p.status,
+      }));
+      stamp('projects', prj.updatedAt);
+      this.pushEvent({
+        system: 'projects',
+        title: 'Synced from KME Projects',
+        detail: `${this.projects.length} project(s) received.`,
+        severity: 'nominal',
+      });
+    }
+
+    const hr = feeds.hr;
+    if (hr && fresh('hr', hr.updatedAt)) {
+      this.departments = hr.data.departments.map((d) => {
+        const attendance = d.headcount ? ((d.headcount - d.onLeave) / d.headcount) * 100 : 100;
+        return {
+          id: `dept-${d.department.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+          department: d.department,
+          headcount: d.headcount,
+          openRequisitions: d.openRequisitions,
+          utilizationPct: Number((attendance * 0.93).toFixed(1)),
+          monthlyPayroll: d.monthlyPayroll,
+          attritionPct: this.seedAttritionPct,
+          attendanceTodayPct: Number(attendance.toFixed(1)),
+          lead: d.lead,
+          status: 'nominal',
+        };
+      });
+      const perHead = (dept: string) => {
+        const d = hr.data.departments.find((x) => x.department === dept);
+        return d && d.headcount ? Math.round((d.monthlyPayroll / d.headcount) * 12) : 0;
+      };
+      this.requisitions = hr.data.requisitions.map((r) => ({
+        id: r.id,
+        role: r.role,
+        department: r.department,
+        priority: r.daysOpen > 30 ? 'Urgent' : 'Standard',
+        targetSalary: perHead(r.department),
+        daysOpen: r.daysOpen,
+        linkedProject: '—',
+        status: 'Open',
+      }));
+      stamp('hr', hr.updatedAt);
+      this.pushEvent({
+        system: 'hr',
+        title: 'Synced from KME HR',
+        detail: `${this.departments.reduce((n, d) => n + d.headcount, 0)} staff and ${this.requisitions.length} open vacancies received.`,
+        severity: 'nominal',
+      });
+    }
+
+    const books = feeds.books;
+    if (books && fresh('bookkeeping', books.updatedAt)) {
+      this.baseRevenue30d = Math.max(1, Math.round(books.data.income / 12));
+      this.baseExpenses30d = Math.max(0, Math.round((books.data.expenses + books.data.tax) / 12));
+      stamp('bookkeeping', books.updatedAt);
+      this.pushEvent({
+        system: 'bookkeeping',
+        title: 'Synced from the accounting app',
+        detail: 'Revenue and expense run-rate updated from the latest annual figures.',
+        severity: 'nominal',
+      });
+    }
+  }
+
   public getSnapshot(timeframe: TimeframeKey = '30d'): ExecutiveSnapshot {
     const totalHeadcount = this.departments.reduce((s, d) => s + d.headcount, 0);
     const openRequisitions = this.requisitions.filter((r) => r.status === 'Open').length;
     const monthlyPayroll = this.departments.reduce((s, d) => s + d.monthlyPayroll, 0);
     const avgUtilization =
-      this.departments.reduce((s, d) => s + d.utilizationPct * d.headcount, 0) / totalHeadcount;
+      this.departments.reduce((s, d) => s + d.utilizationPct * d.headcount, 0) / (totalHeadcount || 1);
     const avgAttrition =
-      this.departments.reduce((s, d) => s + d.attritionPct * d.headcount, 0) / totalHeadcount;
+      this.departments.reduce((s, d) => s + d.attritionPct * d.headcount, 0) / (totalHeadcount || 1);
 
     // Bookkeeping calculations
     const multiplier = timeframe === 'today' ? 0.08 : timeframe === '7d' ? 0.27 : timeframe === 'qtd' ? 2.65 : 1;
@@ -860,6 +1000,7 @@ class BusinessIntelligenceStore {
       syncStatuses: [
         {
           system: 'hr',
+          live: this.liveSystems.has('hr'),
           label: 'HR Core',
           recordsCount: totalHeadcount + openRequisitions,
           lastSyncedAt: nowTime,
@@ -869,6 +1010,7 @@ class BusinessIntelligenceStore {
         },
         {
           system: 'bookkeeping',
+          live: this.liveSystems.has('bookkeeping'),
           label: 'Bookkeeping',
           recordsCount: this.ledgerEntries.length,
           lastSyncedAt: nowTime,
@@ -878,6 +1020,7 @@ class BusinessIntelligenceStore {
         },
         {
           system: 'crm',
+          live: this.liveSystems.has('crm'),
           label: 'CRM Pipeline',
           recordsCount: this.deals.length,
           lastSyncedAt: nowTime,
@@ -885,6 +1028,7 @@ class BusinessIntelligenceStore {
         },
         {
           system: 'projects',
+          live: this.liveSystems.has('projects'),
           label: 'Projects',
           recordsCount: this.projects.length,
           lastSyncedAt: nowTime,
@@ -894,6 +1038,7 @@ class BusinessIntelligenceStore {
         },
         {
           system: 'inventory',
+          live: this.liveSystems.has('inventory'),
           label: 'Inventory',
           recordsCount: this.inventory.length,
           lastSyncedAt: nowTime,

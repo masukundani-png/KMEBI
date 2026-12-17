@@ -1,4 +1,5 @@
 import type { ExecutiveSnapshot, TimeframeKey } from '../types/bi';
+import { onDataChange, read } from './kmeSuite';
 
 /**
  * Data access layer.
@@ -21,7 +22,15 @@ const json = (data: unknown, status = 200) =>
   });
 
 async function localStore() {
-  return (await import('../../server/biStore')).biStore;
+  const store = (await import('../../server/biStore')).biStore;
+  // Pull the latest records published by the other KME apps (CRM, Projects, HR, Accounting).
+  store.applySuite({
+    crm: read('crm'),
+    projects: read('projects'),
+    hr: read('hr'),
+    books: read('books'),
+  });
+  return store;
 }
 
 async function staticFetch(url: string, init?: RequestInit): Promise<Response> {
@@ -88,19 +97,28 @@ export function openStream(
   if (STATIC) {
     let closed = false;
     let timer: ReturnType<typeof setInterval> | undefined;
+    let unsubscribeHub: (() => void) | undefined;
     localStore().then((store) => {
       if (closed) return;
       const emit = () => onSnapshot(store.getSnapshot(timeframe));
       emit();
       onConnection(true);
+      // Re-read the shared hub on every beat and whenever another app publishes.
+      const refresh = () => {
+        void localStore().then(() => emit());
+      };
+      unsubscribeHub = onDataChange(refresh);
       timer = setInterval(() => {
-        store.tickRealtimeEngine();
-        emit();
+        void localStore().then((s) => {
+          s.tickRealtimeEngine();
+          emit();
+        });
       }, 4000);
     });
     return () => {
       closed = true;
       if (timer) clearInterval(timer);
+      unsubscribeHub?.();
       onConnection(false);
     };
   }
