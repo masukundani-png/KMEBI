@@ -1,3 +1,9 @@
+# KME BI
+
+Executive business intelligence for the KME suite. It brings HR, bookkeeping, CRM, projects, inventory, procurement, support, payroll and documents into one operations dashboard, with alert rules and drill-down detail.
+
+**Live demo:** https://masukundani-png.github.io/KMEBI/ (sample data in your browser)  
+**Portfolio:** https://masukundani-png.github.io/
 
 ## Live mode with Supabase (real accounts and shared data)
 
