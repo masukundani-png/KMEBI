@@ -1,4 +1,4 @@
-import type { BooksShare, CrmShare, HrShare, InventoryShare, ProcurementShare, ProjectsShare, SupportShare } from '../src/lib/kmeSuite.ts';
+import type { BooksShare, CrmShare, HrShare, InventoryShare, ProcurementShare, PayrollShare, ProjectsShare, SupportShare } from '../src/lib/kmeSuite.ts';
 import type {
   AlertThresholds,
   CRMDeal,
@@ -778,6 +778,7 @@ class BusinessIntelligenceStore {
   private appliedAt: Partial<Record<SystemKey, number>> = {};
   private appliedProcurementAt: number | undefined;
   private appliedSupportAt: number | undefined;
+  private appliedPayrollAt: number | undefined;
   private seedAttritionPct = 6;
 
   public isLive(system: SystemKey): boolean {
@@ -796,6 +797,7 @@ class BusinessIntelligenceStore {
     inventory?: { data: InventoryShare; updatedAt: number } | null;
     procurement?: { data: ProcurementShare; updatedAt: number } | null;
     support?: { data: SupportShare; updatedAt: number } | null;
+    payroll?: { data: PayrollShare; updatedAt: number } | null;
   }): void {
     const fresh = (k: SystemKey, at?: number) => at !== undefined && this.appliedAt[k] !== at;
     const stamp = (k: SystemKey, at: number) => {
@@ -969,6 +971,32 @@ class BusinessIntelligenceStore {
         title: 'Synced from KME Support',
         detail: `${open.length} open ticket(s), ${late.length} past deadline, ${complaints} open complaint(s).`,
         severity: late.length ? 'warning' : 'nominal',
+      });
+    }
+
+    const pay = feeds.payroll;
+    if (pay && this.appliedPayrollAt !== pay.updatedAt) {
+      // Approved and paid pay runs become payroll outflows; they replace the ones from the last sync.
+      const entries: LedgerEntry[] = pay.data.runs
+        .filter((r) => r.status !== 'Draft')
+        .map((r) => ({
+          id: `pay-${r.id}`,
+          date: r.paidOn ?? `${r.period}-25`,
+          counterparty: `Payroll ${r.period} (${r.headcount} staff)`,
+          category: 'Payroll' as const,
+          systemSource: 'hr' as SystemKey,
+          amount: r.employerCost,
+          type: 'outflow' as const,
+          dueDate: r.paidOn ?? `${r.period}-25`,
+          status: r.status === 'Paid' ? ('Settled' as const) : ('Pending' as const),
+        }));
+      this.ledgerEntries = [...entries, ...this.ledgerEntries.filter((e) => !e.id.startsWith('pay-'))];
+      this.appliedPayrollAt = pay.updatedAt;
+      this.pushEvent({
+        system: 'hr',
+        title: 'Synced from KME Payroll',
+        detail: `${entries.length} approved or paid pay run(s) received. Draft runs are not counted.`,
+        severity: 'nominal',
       });
     }
 
